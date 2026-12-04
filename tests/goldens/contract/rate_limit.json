@@ -1,0 +1,82 @@
+[
+    {
+        "offset": 0,
+        "action": "apply",
+        "allowed": true,
+        "codes": [],
+        "retry_after": null
+    },
+    {
+        "offset": 0,
+        "action": "apply",
+        "allowed": true,
+        "codes": [],
+        "retry_after": null
+    },
+    {
+        "offset": 0,
+        "action": "check",
+        "allowed": false,
+        "codes": [
+            "rate_limited"
+        ],
+        "retry_after": "2026-10-02 10:01:00"
+    },
+    {
+        "offset": 0,
+        "action": "apply",
+        "allowed": false,
+        "codes": [
+            "rate_limited"
+        ],
+        "retry_after": "2026-10-02 10:01:00"
+    },
+    {
+        "offset": 31,
+        "action": "check",
+        "allowed": false,
+        "codes": [
+            "rate_limited"
+        ],
+        "retry_after": "2026-10-02 10:01:00"
+    },
+    {
+        "offset": 59,
+        "action": "apply",
+        "allowed": false,
+        "codes": [
+            "rate_limited"
+        ],
+        "retry_after": "2026-10-02 10:01:00"
+    },
+    {
+        "offset": 61,
+        "action": "check",
+        "allowed": true,
+        "codes": [],
+        "retry_after": null
+    },
+    {
+        "offset": 61,
+        "action": "apply",
+        "allowed": true,
+        "codes": [],
+        "retry_after": null
+    },
+    {
+        "offset": 62,
+        "action": "apply",
+        "allowed": true,
+        "codes": [],
+        "retry_after": null
+    },
+    {
+        "offset": 63,
+        "action": "check",
+        "allowed": false,
+        "codes": [
+            "rate_limited"
+        ],
+        "retry_after": "2026-10-02 10:02:01"
+    }
+]

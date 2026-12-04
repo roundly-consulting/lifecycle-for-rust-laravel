@@ -3,8 +3,7 @@
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use laravel::rate_limit::{self, Limit};
-use laravel::time::{SignedDuration, Timestamp};
+use laravel::time::Timestamp;
 use package_toolkit_for_rust_laravel::reference::ModelRef;
 use serde_json::Value;
 
@@ -402,15 +401,13 @@ async fn rate_limits(evaluation: &Evaluation, consume: bool) -> Result<Vec<Denia
     for rule in &evaluation.transition.rate_limits {
         let key = rate_limit_key(evaluation, rule.per)?;
         let seconds = rule.decay.seconds_from(context.now).max(1);
-        let limit = Limit::per(rule.max_attempts, SignedDuration::from_secs(seconds));
-        let outcome = if consume {
-            rate_limit::attempt(&key, limit).await?
+        let exceeded = if consume {
+            window::hit(&key, seconds).await? > i64::from(rule.max_attempts)
         } else {
-            rate_limit::check(&key, limit).await?
+            window::too_many_attempts(&key, i64::from(rule.max_attempts)).await?
         };
-        if let Err(exceeded) = outcome {
-            let wait = i64::try_from(exceeded.retry_after().as_secs()).unwrap_or(i64::MAX);
-            let at = crate::time::Interval::seconds(wait.max(1)).add_to(context.now);
+        if exceeded {
+            let at = crate::time::Interval::seconds(window::available_in(&key).await?).add_to(context.now);
             denials.push(timed(
                 DenialCode::RateLimited,
                 &evaluation.params(),
@@ -421,6 +418,50 @@ async fn rate_limits(evaluation: &Evaluation, consume: bool) -> Result<Vec<Denia
         }
     }
     Ok(denials)
+}
+
+/// Laravel's `RateLimiter`, a fixed window on the cache: it opens at the first hit, counts every
+/// hit and lets attempts back in only once it closes, so the twins give the same verdicts (the
+/// framework's own limiter refills a slot every `decay / max`).
+mod window {
+    use laravel::cache;
+    use laravel::time::SignedDuration;
+
+    use crate::error::LifecycleError;
+
+    fn timer(key: &str) -> String {
+        format!("{key}:timer")
+    }
+
+    /// Counts a hit (PHP `RateLimiter::hit`) and returns the hits in the window.
+    pub(super) async fn hit(key: &str, decay: i64) -> Result<i64, LifecycleError> {
+        let ttl = SignedDuration::from_secs(decay);
+        cache::add(&timer(key), crate::time::now().as_second() + decay, ttl).await?;
+        let added = cache::add(key, 0_i64, ttl).await?;
+        let hits = cache::increment(key, 1).await?.unwrap_or_default();
+        if !added && hits <= 1 {
+            cache::put(key, 1_i64, ttl).await?;
+            return Ok(1);
+        }
+        Ok(hits)
+    }
+
+    /// Whether the window is full (PHP `RateLimiter::tooManyAttempts`).
+    pub(super) async fn too_many_attempts(key: &str, max: i64) -> Result<bool, LifecycleError> {
+        if cache::get::<i64>(key).await?.unwrap_or_default() >= max {
+            if cache::has(&timer(key)).await? {
+                return Ok(true);
+            }
+            cache::forget(key).await?;
+        }
+        Ok(false)
+    }
+
+    /// Seconds until the window closes (PHP `RateLimiter::availableIn`).
+    pub(super) async fn available_in(key: &str) -> Result<i64, LifecycleError> {
+        let closes = cache::get::<i64>(&timer(key)).await?.unwrap_or_default();
+        Ok((closes - crate::time::now().as_second()).max(0))
+    }
 }
 
 /// The longest rate limiter key the cache accepts (the PHP twin's 250 bytes).

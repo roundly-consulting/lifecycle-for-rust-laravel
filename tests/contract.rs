@@ -134,3 +134,39 @@ async fn the_wire_shapes_match_the_php_twin(app: Application) -> laravel::Result
     testing_for_rust_laravel::goldens::assert_json_matches(common::DIR, "contract/wire.json", &actual);
     Ok(())
 }
+
+#[laravel::test(app = common::bouncers)]
+async fn the_rate_limit_window_matches_the_php_twin(app: Application) -> laravel::Result<()> {
+    let golden: Value = serde_json::from_str(include_str!("goldens/contract/rate_limit.json"))?;
+    let start = common::contract_now() + 2.hours();
+    app.travel_to(start);
+    let bouncer = create!(common::Bouncer { state: None }).await?;
+    let handle = lifecycle_of(&bouncer);
+    let mut steps = Vec::new();
+    for step in golden.as_array().into_iter().flatten() {
+        let offset = step["offset"].as_i64().unwrap_or_default();
+        let action = step["action"].as_str().unwrap_or_default();
+        app.travel_to(start + offset.seconds());
+        let decision = if action == "apply" {
+            handle.attempt("go").await?.decision
+        } else {
+            handle.check("go").await?
+        };
+        if action == "apply" && decision.allowed {
+            handle.apply("back").await?;
+        }
+        steps.push(json!({
+            "offset": offset,
+            "action": action,
+            "allowed": decision.allowed,
+            "codes": decision.codes(),
+            "retry_after": decision.retry_after.map(lifecycle_for_rust_laravel::time::stored),
+        }));
+    }
+    testing_for_rust_laravel::goldens::assert_json_matches(
+        common::DIR,
+        "contract/rate_limit.json",
+        &Value::Array(steps),
+    );
+    Ok(())
+}

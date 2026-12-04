@@ -378,3 +378,39 @@ pub async fn widget(owner: i64) -> laravel::Result<Widget> {
     })
     .await
 }
+
+/// The PHP contract's rate-limited bouncer: `go` (a → b) at most twice a minute per subject.
+pub struct BouncerLifecycle;
+
+impl Definition for BouncerLifecycle {
+    fn define(&self, lifecycle: &mut LifecycleBuilder) {
+        lifecycle.states(["a", "b", "c"]).initial("a").terminal(["c"]);
+        lifecycle.transition("go").from(["a"]).to("b").rate_limit(
+            2,
+            "1 minute",
+            lifecycle_for_rust_laravel::enums::RateLimitScope::Subject,
+        );
+        lifecycle.transition("finish").from(["b"]).to("c");
+        lifecycle.transition("back").from(["b"]).to("a");
+    }
+}
+
+/// A second subject type on the `widgets` table.
+#[model(table = "widgets", morph = "bouncer")]
+pub struct Bouncer {
+    pub id: i64,
+    pub state: Option<String>,
+    pub created_at: Option<Timestamp>,
+    pub updated_at: Option<Timestamp>,
+}
+
+impl LifecycleSubject for Bouncer {
+    fn lifecycles(lifecycles: &mut Lifecycles) {
+        lifecycles.attach("state", &BouncerLifecycle);
+    }
+}
+
+/// The test application with `Bouncer` registered too.
+pub fn bouncers() -> Application {
+    configure_with(provider().subject::<Bouncer>()).create()
+}
