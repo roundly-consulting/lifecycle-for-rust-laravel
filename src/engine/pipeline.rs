@@ -243,7 +243,7 @@ pub(crate) async fn evaluate(evaluation: &Evaluation) -> Result<Decision, Lifecy
     denials.extend(context(evaluation));
     denials.extend(actor(evaluation, true).await?);
     denials.extend(input(evaluation));
-    denials.extend(deadlines(evaluation));
+    denials.extend(deadlines(evaluation)?);
     denials.extend(limits(evaluation));
     denials.extend(guards(evaluation).await?);
     let lock = evaluation.mode == Mode::Apply && denials.is_empty();
@@ -579,12 +579,12 @@ pub(crate) fn reason_too_long(reason: Option<&str>, mut params: Vec<(String, Val
     Some(Denial::code(DenialCode::ReasonTooLong, params).source("input"))
 }
 
-fn deadlines(evaluation: &Evaluation) -> Vec<Denial> {
+fn deadlines(evaluation: &Evaluation) -> Result<Vec<Denial>, LifecycleError> {
     let context = &evaluation.context;
     let transition = &evaluation.transition;
     let zone = LifecycleConfig::current().display_timezone.0;
     let mut denials = Vec::new();
-    if let Some(not_before) = instant(transition.not_before.as_ref(), evaluation)
+    if let Some(not_before) = instant(transition.not_before.as_ref(), evaluation)?
         && context.now < not_before
     {
         denials.push(timed(
@@ -595,27 +595,29 @@ fn deadlines(evaluation: &Evaluation) -> Vec<Denial> {
             "deadline",
         ));
     }
-    if let Some(not_after) = instant(transition.not_after.as_ref(), evaluation)
+    if let Some(not_after) = instant(transition.not_after.as_ref(), evaluation)?
         && context.now > not_after
     {
         let mut params = evaluation.params();
         params.push(("at".to_owned(), Value::String(time::display(not_after, &zone))));
         denials.push(Denial::code(DenialCode::DeadlinePassed, params).source("deadline"));
     }
-    denials
+    Ok(denials)
 }
 
-fn instant(rule: Option<&DeadlineRule>, evaluation: &Evaluation) -> Option<Timestamp> {
-    let rule = rule?;
+fn instant(rule: Option<&DeadlineRule>, evaluation: &Evaluation) -> Result<Option<Timestamp>, LifecycleError> {
+    let Some(rule) = rule else {
+        return Ok(None);
+    };
     let value = match (&rule.attribute, &rule.resolver) {
-        (Some(attribute), _) => evaluation
-            .row
-            .cell(attribute)
-            .and_then(crate::subject::Cell::as_instant),
+        (Some(attribute), _) => match evaluation.row.cell(attribute) {
+            Some(cell) => cell.to_utc(attribute)?,
+            None => None,
+        },
         (None, Some(resolver)) => resolver(&evaluation.context.subject),
         (None, None) => None,
-    }?;
-    Some(rule.offset.map_or(value, |offset| offset.add_to(value)))
+    };
+    Ok(value.map(|value| rule.offset.map_or(value, |offset| offset.add_to(value))))
 }
 
 async fn guards(evaluation: &Evaluation) -> Result<Vec<Denial>, LifecycleError> {

@@ -116,3 +116,30 @@ async fn a_column_the_engine_cannot_read_is_refused_not_snapshotted_as_null(app:
     assert_eq!(lifecycle_of(&item).state().await?, "draft");
     Ok(())
 }
+
+#[laravel::test(app = common::widgets)]
+async fn a_deadline_column_holding_no_date_refuses_instead_of_never_blocking(app: Application) -> laravel::Result<()> {
+    let _ = &app;
+    let item = widget(21).await?;
+    let handle = lifecycle_of(&item).as_system();
+    assert!(handle.check("late").await?.allowed, "no deadline set: open");
+    for (deadline, allowed) in [("2020-10-02 10:00:00", false), ("2999-01-01", true)] {
+        db::table("widgets")
+            .filter(col("id").eq(item.id))
+            .update(Values::new().set("deadline", deadline))
+            .await?;
+        assert_eq!(handle.check("late").await?.allowed, allowed, "{deadline}");
+    }
+    for unreadable in ["02.10.2020 10:00", ""] {
+        db::table("widgets")
+            .filter(col("id").eq(item.id))
+            .update(Values::new().set("deadline", unreadable))
+            .await?;
+        let error = handle.check("late").await.unwrap_err();
+        assert!(
+            matches!(&error, LifecycleError::InvalidUsage(message) if message == "The attribute [deadline] must hold a date, string given."),
+            "{unreadable}: {error:?}"
+        );
+    }
+    Ok(())
+}

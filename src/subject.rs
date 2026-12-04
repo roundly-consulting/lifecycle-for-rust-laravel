@@ -458,6 +458,27 @@ impl Cell {
         }
     }
 
+    /// A host date attribute in UTC (PHP `GuardPipeline::toUtc`): NULL is none, a date column or
+    /// a `Y-m-d[ H:i:s]`/RFC 3339 text is the instant, anything else fails, never "no date".
+    pub(crate) fn to_utc(&self, attribute: &str) -> Result<Option<Timestamp>, LifecycleError> {
+        let given = match self {
+            Self::Null => return Ok(None),
+            Self::Instant(_) | Self::Civil(_) | Self::Date(_) => return Ok(self.as_instant()),
+            Self::Text(text) => match crate::time::parse(text) {
+                Some(instant) => return Ok(Some(instant)),
+                None => "string",
+            },
+            Self::Decimal(_) => "string",
+            Self::Int(_) => "int",
+            Self::Float(_) => "float",
+            Self::Bool(_) => "bool",
+            Self::Json(_) | Self::Unsupported(_) => "array",
+        };
+        Err(LifecycleError::usage(format!(
+            "The attribute [{attribute}] must hold a date, {given} given."
+        )))
+    }
+
     /// A JSON value written to a column of `kind`, as the cell the row now holds.
     fn from_json(value: &Value, kind: Kind) -> Self {
         match value {

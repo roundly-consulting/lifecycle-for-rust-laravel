@@ -124,21 +124,28 @@ pub(crate) fn advance(leads: &[Interval], expires_at: Timestamp, now: Timestamp,
 }
 
 /// When the state expires, from the attribute, the TTL or the resolver.
-pub(crate) fn resolve_expiry(target: &Target, row: &RawRow, ttl: &TtlRule, now: Timestamp) -> Option<Timestamp> {
+pub(crate) fn resolve_expiry(
+    target: &Target,
+    row: &RawRow,
+    ttl: &TtlRule,
+    now: Timestamp,
+) -> Result<Option<Timestamp>, LifecycleError> {
     if let Some(attribute) = &ttl.attribute {
-        return row
-            .cell(attribute)
-            .and_then(crate::subject::Cell::as_instant)
-            .map(time::second);
+        return Ok(match row.cell(attribute) {
+            Some(cell) => cell.to_utc(attribute)?.map(time::second),
+            None => None,
+        });
     }
     if let Some(interval) = ttl.interval {
-        return Some(interval.add_to(now));
+        return Ok(Some(interval.add_to(now)));
     }
-    let resolver = ttl.resolver.as_ref()?;
-    match resolver(&target.subject(row))? {
-        Ttl::After(interval) => Some(interval.add_to(now)),
-        Ttl::At(at) => Some(time::second(at)),
-    }
+    let Some(resolver) = ttl.resolver.as_ref() else {
+        return Ok(None);
+    };
+    Ok(resolver(&target.subject(row)).map(|ttl| match ttl {
+        Ttl::After(interval) => interval.add_to(now),
+        Ttl::At(at) => time::second(at),
+    }))
 }
 
 /// Opens the expiry of a state just entered.
@@ -152,7 +159,7 @@ pub(crate) async fn enter(
     let Some(ttl) = target.definition.state(state)?.ttl.clone() else {
         return Ok(());
     };
-    let Some(expires_at) = resolve_expiry(target, row, &ttl, now) else {
+    let Some(expires_at) = resolve_expiry(target, row, &ttl, now)? else {
         return Ok(());
     };
     if open(target, EXPIRY_SLOT).await?.is_some() {
@@ -198,7 +205,7 @@ pub(crate) async fn follow_attribute(
     if pending.is_none() && cleared_this_stay(target, record).await? {
         return Ok(());
     }
-    let Some(expires_at) = resolve_expiry(target, row, ttl, now) else {
+    let Some(expires_at) = resolve_expiry(target, row, ttl, now)? else {
         if let Some(mut pending) = pending {
             finish(
                 &mut pending,

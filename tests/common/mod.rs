@@ -300,6 +300,12 @@ impl Definition for WidgetLifecycle {
             .allow_system()
             .handled_by(MoveToOwnerOne);
         lifecycle
+            .transition("late")
+            .from(["draft"])
+            .to("active")
+            .allow_system()
+            .not_after("deadline", None);
+        lifecycle
             .transition("stash")
             .from(["draft"])
             .to("closed")
