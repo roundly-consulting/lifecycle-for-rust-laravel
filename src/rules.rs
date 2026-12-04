@@ -1,14 +1,43 @@
 //! Validation rules (the PHP `ValidState` and `ValidTransition`), for `#[validate(..)]` on a
 //! `#[laravel::input]` field or `Rule::custom(..)`.
 //!
-//! ```ignore
-//! #[laravel::input(authenticated)]
+//! ```no_run
+//! # use laravel::model::model;
+//! use laravel::validation::{Rule, Rules};
+//! use lifecycle_for_rust_laravel::{ValidState, ValidTransition};
+//! # use lifecycle_for_rust_laravel::{Definition, LifecycleBuilder, LifecycleSubject, Lifecycles};
+//! # #[model]
+//! # pub struct Listing {
+//! #     pub id: i64,
+//! #     pub status: Option<String>,
+//! # }
+//! # #[model]
+//! # pub struct User {
+//! #     pub id: i64,
+//! # }
+//! # pub struct ListingLifecycle;
+//! # impl Definition for ListingLifecycle {
+//! #     fn define(&self, lifecycle: &mut LifecycleBuilder) {
+//! #         lifecycle.states(["draft", "active"]).initial("draft");
+//! #     }
+//! # }
+//! # impl LifecycleSubject for Listing {
+//! #     fn lifecycles(lifecycles: &mut Lifecycles) {
+//! #         lifecycles.attach("status", &ListingLifecycle);
+//! #     }
+//! # }
+//!
+//! #[laravel::input]
+//! #[validate(authenticated)]
 //! pub struct ChangeStatus {
 //!     #[validate(required, ValidState::of::<Listing>())]
 //!     status: String,
 //! }
 //!
-//! let rule = ValidTransition::of(&listing).by(&user);
+//! // A rule that needs the subject, built at runtime:
+//! pub fn transition_rules(rules: Rules, listing: &Listing, user: &User) -> Rules {
+//!     rules.field("transition", [Rule::custom(ValidTransition::of(listing).by(user))])
+//! }
 //! ```
 
 use std::sync::Arc;
