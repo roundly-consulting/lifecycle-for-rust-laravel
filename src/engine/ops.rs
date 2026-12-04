@@ -592,6 +592,16 @@ pub(crate) async fn subject_saved(entry: &Arc<SubjectEntry>, id: i64, changed: &
     for (lifecycle, _) in &entry.lifecycles {
         let target = Target::in_entry(Arc::clone(entry), id, Some(lifecycle))?;
         if changed.contains(&lifecycle.as_str()) {
+            // The safety net behind `guard_state_writes`: a model that doesn't call it from
+            // `Hooks::updating` still has its direct write refused (inside a transaction it
+            // rolls back; outside, the caller gets the error and the next transition adopts the
+            // row, as PHP does for a query-builder write).
+            if LifecycleConfig::current().strict_writes && !crate::subject::direct_writes_allowed() {
+                return Err(LifecycleError::DirectStateWrite {
+                    subject: entry.describe(id),
+                    attribute: lifecycle.clone(),
+                });
+            }
             adopt(&target, true, true).await?;
         }
         sync_expiry_attribute(entry, id, lifecycle, changed).await?;

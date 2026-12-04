@@ -74,6 +74,11 @@ pub trait LifecycleSubject: Model<Key = i64> + Send + Sync + 'static {
     /// model's `Hooks::updating` (as the PHP twin's `updating` observer does) while
     /// `LIFECYCLE_STRICT_WRITES` is on; [`allow_direct_writes`] lets a block through.
     ///
+    /// **Wire it on every subject.** Without it the write reaches the database first and only
+    /// the `Updated` listener refuses it: inside a transaction it rolls back, but outside one the
+    /// row keeps the new state (the caller gets [`LifecycleError::DirectStateWrite`]) until the
+    /// next transition adopts it.
+    ///
     /// ```ignore
     /// impl Hooks for Listing {
     ///     async fn updating(&mut self, changes: &Changes<Self>) -> laravel::Result<()> {
@@ -103,26 +108,24 @@ pub trait LifecycleSubject: Model<Key = i64> + Send + Sync + 'static {
     }
 }
 
-const DIRECT_WRITES: &str = "lifecycle.allow_direct_writes";
+tokio::task_local! {
+    // Set only while `allow_direct_writes`' own future is polled: sibling futures of the same
+    // request don't see it, jobs don't inherit it (hidden context would carry it), and a dropped
+    // future can't leave it set.
+    static DIRECT_WRITES: ();
+}
 
-/// Whether [`allow_direct_writes`] is running.
+/// Whether [`allow_direct_writes`] is running in the current task, around the current poll.
 #[must_use]
 pub fn direct_writes_allowed() -> bool {
-    laravel::context::get_hidden::<u32>(DIRECT_WRITES).is_some_and(|depth| depth > 0)
+    DIRECT_WRITES.try_with(|()| ()).is_ok()
 }
 
 /// Runs `work` with direct writes of lifecycle columns allowed (seeders, imports): the next
-/// write is adopted into the history instead of refused.
+/// write is adopted into the history instead of refused. Scoped to `work` itself: concurrent
+/// futures, spawned tasks and dispatched jobs stay strict, and dropping `work` ends the scope.
 pub async fn allow_direct_writes<F: Future>(work: F) -> F::Output {
-    let depth = laravel::context::get_hidden::<u32>(DIRECT_WRITES).unwrap_or(0);
-    laravel::context::add_hidden(DIRECT_WRITES, depth + 1);
-    let output = work.await;
-    if depth == 0 {
-        laravel::context::forget_hidden(DIRECT_WRITES);
-    } else {
-        laravel::context::add_hidden(DIRECT_WRITES, depth);
-    }
-    output
+    DIRECT_WRITES.scope((), work).await
 }
 
 /// The lifecycle columns of a subject type.

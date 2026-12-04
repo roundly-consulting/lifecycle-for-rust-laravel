@@ -393,3 +393,81 @@ async fn the_available_transitions_list_their_decisions(app: Application) -> lar
     );
     Ok(())
 }
+
+#[laravel::test(app = common::create)]
+async fn allowing_direct_writes_covers_only_its_own_future(app: Application) -> laravel::Result<()> {
+    let _ = &app;
+    let (_, mut listing) = setup().await?;
+    let (inside, sibling) = tokio::join!(
+        allow_direct_writes(async {
+            for _ in 0..20 {
+                tokio::task::yield_now().await;
+            }
+            // Jobs dispatched here carry the hidden context: the flag must not be in it.
+            laravel::context::get_hidden::<u32>("lifecycle.allow_direct_writes")
+        }),
+        async {
+            tokio::task::yield_now().await;
+            update!(listing {
+                status: Some("closed".to_owned())
+            })
+            .await
+        }
+    );
+    assert_eq!(inside, None);
+    assert!(sibling.is_err(), "a sibling future wrote the state directly");
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn a_dropped_allow_direct_writes_closes_the_door(app: Application) -> laravel::Result<()> {
+    let _ = &app;
+    let (_, mut listing) = setup().await?;
+    let timed_out = tokio::time::timeout(
+        std::time::Duration::from_millis(10),
+        allow_direct_writes(std::future::pending::<()>()),
+    )
+    .await;
+    assert!(timed_out.is_err());
+    let later = update!(listing {
+        status: Some("closed".to_owned())
+    })
+    .await;
+    assert!(
+        later.is_err(),
+        "strict writes stayed off after the allowing future was dropped"
+    );
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn a_model_without_the_write_guard_still_refuses_direct_writes(app: Application) -> laravel::Result<()> {
+    let _ = &app;
+    // `Ticket` doesn't call `guard_state_writes` from `Hooks::updating`.
+    let mut ticket = create!(Ticket {
+        priority: None,
+        stage: None
+    })
+    .await?;
+    let error = update!(ticket {
+        stage: Some("open".to_owned())
+    })
+    .await
+    .unwrap_err();
+    assert!(error.to_string().contains("[stage]"), "{error}");
+    let history = lifecycle_of(&ticket).on("stage").history(5).await?;
+    assert!(history.iter().all(|row| row.kind != TransitionKind::Adopted));
+    allow_direct_writes(async {
+        update!(ticket {
+            stage: Some("closed".to_owned())
+        })
+        .await
+    })
+    .await?;
+    let history = lifecycle_of(&ticket).on("stage").history(5).await?;
+    assert_eq!(
+        (history[0].kind, history[0].to.as_str()),
+        (TransitionKind::Adopted, "closed")
+    );
+    Ok(())
+}
