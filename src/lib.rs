@@ -33,6 +33,8 @@ mod manager;
 pub mod models;
 mod provider;
 pub mod resources;
+mod rules;
+mod scopes;
 pub mod subject;
 pub mod time;
 
@@ -53,6 +55,8 @@ pub use helper::{due_schedules, failed_schedules, lifecycle};
 pub use manager::LifecycleManager;
 pub use provider::LifecycleServiceProvider;
 pub use resources::{LifecycleResource, TransitionRecordResource};
+pub use rules::{ValidState, ValidTransition};
+pub use scopes::{LifecycleScopes, lifecycle_scopes};
 pub use subject::{LifecycleSubject, Lifecycles, RestoresSubjectContext, allow_direct_writes};
 pub use time::Interval;
 

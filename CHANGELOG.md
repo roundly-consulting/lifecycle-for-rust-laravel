@@ -20,3 +20,7 @@ All notable changes to `lifecycle-for-rust-laravel` are documented in this file.
   and `lifecycle:graph` (Mermaid and DOT).
 - `LifecycleResource` and `TransitionRecordResource` with the PHP twin's wire shapes, a swappable
   actor renderer, the `LifecycleFake` and the tenant-context hook `RestoresSubjectContext`.
+- Query scopes on a subject type (`lifecycle_scopes::<M>()`: `where_state`, `where_not_state`,
+  `where_frozen`, `where_in_state_for`, `where_expired`, `where_not_expired`,
+  `where_expiring_within`, `where_in_grace`) and the validation rules `ValidState` and
+  `ValidTransition`.
