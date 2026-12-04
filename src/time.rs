@@ -146,21 +146,16 @@ impl Interval {
                 _ => {}
             }
             let unit = captures[2].to_ascii_lowercase();
-            let slot = match unit.as_str() {
-                "year" | "years" | "y" => &mut interval.years,
-                "month" | "months" | "mo" => &mut interval.months,
-                "week" | "weeks" | "w" => {
-                    interval.days += amount * 7;
-                    any = true;
-                    index += step;
-                    continue;
-                }
-                "day" | "days" | "d" => &mut interval.days,
-                "hour" | "hours" | "h" => &mut interval.hours,
-                "minute" | "minutes" | "min" | "mins" | "m" => &mut interval.minutes,
-                _ => &mut interval.seconds,
+            let (slot, amount) = match unit.as_str() {
+                "year" | "years" | "y" => (&mut interval.years, amount),
+                "month" | "months" | "mo" => (&mut interval.months, amount),
+                "week" | "weeks" | "w" => (&mut interval.days, amount.checked_mul(7).ok_or_else(invalid)?),
+                "day" | "days" | "d" => (&mut interval.days, amount),
+                "hour" | "hours" | "h" => (&mut interval.hours, amount),
+                "minute" | "minutes" | "min" | "mins" | "m" => (&mut interval.minutes, amount),
+                _ => (&mut interval.seconds, amount),
             };
-            *slot += amount;
+            *slot = slot.checked_add(amount).ok_or_else(invalid)?;
             any = true;
             index += step;
         }
@@ -168,13 +163,14 @@ impl Interval {
             return Err(invalid());
         }
         if negative {
+            let flip = |value: i64| value.checked_neg().ok_or_else(invalid);
             interval = Self {
-                years: -interval.years,
-                months: -interval.months,
-                days: -interval.days,
-                hours: -interval.hours,
-                minutes: -interval.minutes,
-                seconds: -interval.seconds,
+                years: flip(interval.years)?,
+                months: flip(interval.months)?,
+                days: flip(interval.days)?,
+                hours: flip(interval.hours)?,
+                minutes: flip(interval.minutes)?,
+                seconds: flip(interval.seconds)?,
                 negative: true,
             };
         }
@@ -206,26 +202,27 @@ impl Interval {
         self.normalised()
     }
 
-    /// `instant` plus this interval: years and months without overflow, the rest exact.
+    /// `instant` plus this interval: years, then months, without overflow (as PHP's
+    /// `addYearsNoOverflow()->addMonthsNoOverflow()`), the rest exact. An instant past the
+    /// supported range (years -9999..=9999) saturates to `Timestamp::MAX` (or `MIN` backwards).
     #[must_use]
     pub fn add_to(&self, instant: Timestamp) -> Timestamp {
-        let sign = if self.negative { -1 } else { 1 };
-        let mut at = instant;
-        let months = sign * (self.years * 12 + self.months);
-        if months != 0 {
-            let date = instant.to_zoned_datetime(TimeZone::UTC).datetime();
-            let total = i64::from(date.year()) * 12 + i64::from(date.month()) - 1 + months;
-            let year = i16::try_from(total.div_euclid(12)).unwrap_or(i16::MAX);
-            let month = i8::try_from(total.rem_euclid(12) + 1).unwrap_or(1);
-            let last = civil::date(year, month, 1).days_in_month();
-            let day = date.day().min(last);
-            at = civil::date(year, month, day)
-                .to_datetime(date.time())
-                .to_zoned_datetime(TimeZone::UTC)
-                .map_or(instant, |zoned| zoned.timestamp());
-        }
-        let seconds = sign * (self.days * 86_400 + self.hours * 3_600 + self.minutes * 60 + self.seconds);
-        at.checked_add(SignedDuration::from_secs(seconds)).unwrap_or(at)
+        let saturated = if self.negative { Timestamp::MIN } else { Timestamp::MAX };
+        self.checked_add_to(instant).unwrap_or(saturated)
+    }
+
+    fn checked_add_to(&self, instant: Timestamp) -> Option<Timestamp> {
+        let sign: i64 = if self.negative { -1 } else { 1 };
+        let at = add_months(instant, sign.checked_mul(self.years)?.checked_mul(12)?)?;
+        let at = add_months(at, sign.checked_mul(self.months)?)?;
+        let seconds = self
+            .days
+            .checked_mul(86_400)?
+            .checked_add(self.hours.checked_mul(3_600)?)?
+            .checked_add(self.minutes.checked_mul(60)?)?
+            .checked_add(self.seconds)?
+            .checked_mul(sign)?;
+        at.checked_add(SignedDuration::from_secs(seconds)).ok()
     }
 
     /// `instant` minus this interval.
@@ -245,6 +242,24 @@ impl Interval {
     pub fn lead_seconds(&self) -> i64 {
         self.seconds_from(Timestamp::from_second(946_684_800).unwrap_or(Timestamp::UNIX_EPOCH))
     }
+}
+
+/// `instant` plus `months`, the day clamped to the target month's last day.
+fn add_months(instant: Timestamp, months: i64) -> Option<Timestamp> {
+    if months == 0 {
+        return Some(instant);
+    }
+    let date = instant.to_zoned_datetime(TimeZone::UTC).datetime();
+    let total = (i64::from(date.year()) * 12 + i64::from(date.month()) - 1).checked_add(months)?;
+    let year = i16::try_from(total.div_euclid(12)).ok()?;
+    let month = i8::try_from(total.rem_euclid(12) + 1).ok()?;
+    let last = civil::Date::new(year, month, 1).ok()?.days_in_month();
+    civil::Date::new(year, month, date.day().min(last))
+        .ok()?
+        .to_datetime(date.time())
+        .to_zoned_datetime(TimeZone::UTC)
+        .ok()
+        .map(|zoned| zoned.timestamp())
 }
 
 impl fmt::Display for Interval {
@@ -390,6 +405,37 @@ mod tests {
         assert_eq!(month.add_to(at("2026-01-31 10:00:00")), at("2026-02-28 10:00:00"));
         assert_eq!(month.sub_from(at("2026-03-31 10:00:00")), at("2026-02-28 10:00:00"));
         assert_eq!(Interval::days(30).seconds_from(at("2026-03-01 00:00:00")), 30 * 86_400);
+    }
+
+    #[test]
+    fn it_adds_years_then_months_like_php() {
+        // PHP: addYearsNoOverflow(1)->addMonthsNoOverflow(1) from Feb 29.
+        let interval = Interval::parse("1 year 1 month").unwrap_or_default();
+        assert_eq!(interval.add_to(at("2024-02-29 10:00:00")), at("2025-03-28 10:00:00"));
+    }
+
+    #[test]
+    fn it_saturates_instead_of_panicking_on_huge_intervals() {
+        let start = at("2026-01-01 00:00:00");
+        for text in ["20000 years", "8000 years", "200000000000000 days", "9000000000000000000 years"] {
+            let interval = Interval::parse(text).unwrap_or_default();
+            let outcome = std::panic::catch_unwind(|| interval.add_to(start));
+            assert_eq!(outcome.ok(), Some(Timestamp::MAX), "{text}");
+            assert!(std::panic::catch_unwind(|| interval.sub_from(start)).is_ok(), "{text}");
+        }
+        assert_eq!(Interval::days(200_000_000_000_000).sub_from(start), Timestamp::MIN);
+    }
+
+    #[test]
+    fn it_refuses_intervals_that_overflow_while_parsing() {
+        for text in [
+            "2000000000000000000 weeks",
+            "9223372036854775807 days 9223372036854775807 days",
+            "P2000000000000000000W",
+        ] {
+            let outcome = std::panic::catch_unwind(|| Interval::parse(text));
+            assert!(matches!(outcome, Ok(Err(_))), "{text}");
+        }
     }
 
     #[test]
