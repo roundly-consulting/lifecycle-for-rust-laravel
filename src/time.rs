@@ -417,7 +417,12 @@ mod tests {
     #[test]
     fn it_saturates_instead_of_panicking_on_huge_intervals() {
         let start = at("2026-01-01 00:00:00");
-        for text in ["20000 years", "8000 years", "200000000000000 days", "9000000000000000000 years"] {
+        for text in [
+            "20000 years",
+            "8000 years",
+            "200000000000000 days",
+            "9000000000000000000 years",
+        ] {
             let interval = Interval::parse(text).unwrap_or_default();
             let outcome = std::panic::catch_unwind(|| interval.add_to(start));
             assert_eq!(outcome.ok(), Some(Timestamp::MAX), "{text}");

@@ -334,14 +334,14 @@ async fn execute(
         if let Some(before) = before_of(history_row).filter(|before| !before.is_empty()) {
             let mut values = Values::new();
             for (column, value) in before {
-                values = subject::bind(values, column, value, row.cell(column));
+                values = subject::bind(values, column, value, row.kind(column));
             }
             laravel::db::table(target.entry.table)
                 .filter(laravel::db::col(target.entry.key).eq(target.id))
                 .update(values)
                 .await?;
             for (column, value) in before {
-                records::set_cell(&mut row, column, value);
+                row.set(column, value);
             }
         }
         if let Some(handler) = transition.as_ref().and_then(|transition| transition.handler.clone())

@@ -236,3 +236,97 @@ pub fn create() -> Application {
 pub fn contract_now() -> Timestamp {
     "2026-10-02T08:00:00Z".parse().unwrap_or_default()
 }
+
+/// Column types the engine reads, snapshots and binds back: decimal, date, uuid, time.
+pub struct WidgetLifecycle;
+
+impl Definition for WidgetLifecycle {
+    fn define(&self, lifecycle: &mut LifecycleBuilder) {
+        lifecycle
+            .states(["draft", "active", "closed", "priced"])
+            .initial("draft")
+            .terminal(["closed"]);
+        lifecycle
+            .state("active")
+            .quota_named(1, ["owner_id"], "per_owner")
+            .stamps(["published_at"]);
+        lifecycle.state("closed").quota_named(5, ["token"], "per_token");
+        lifecycle
+            .state("priced")
+            .quota_named(5, ["amount", "due_on"], "per_price");
+        lifecycle
+            .transition("publish")
+            .from(["draft"])
+            .to("active")
+            .allow_system()
+            .snapshots(["amount", "due_on", "token", "opens"]);
+        lifecycle
+            .transition("price")
+            .from(["draft"])
+            .to("priced")
+            .allow_system();
+        lifecycle
+            .transition("touch")
+            .from(["active"])
+            .to("active")
+            .allow_self()
+            .allow_system()
+            .snapshots(["published_at"]);
+        lifecycle
+            .transition("close")
+            .from(["active"])
+            .to("closed")
+            .allow_system();
+        lifecycle
+            .transition("stash")
+            .from(["draft"])
+            .to("closed")
+            .allow_system()
+            .snapshots(["blob"]);
+    }
+}
+
+#[model(morph = "widget")]
+pub struct Widget {
+    pub id: i64,
+    pub owner_id: Option<i64>,
+    pub state: Option<String>,
+    pub amount: Option<laravel::numeric::Decimal>,
+    pub due_on: Option<laravel::time::civil::Date>,
+    pub token: Option<laravel::str::Uuid>,
+    pub opens: Option<laravel::time::civil::Time>,
+    pub deadline: Option<String>,
+    pub blob: Option<Vec<u8>>,
+    pub published_at: Option<Timestamp>,
+    pub created_at: Option<Timestamp>,
+    pub updated_at: Option<Timestamp>,
+}
+
+impl LifecycleSubject for Widget {
+    fn lifecycles(lifecycles: &mut Lifecycles) {
+        lifecycles.attach("state", &WidgetLifecycle);
+    }
+}
+
+/// The test application with `Widget` registered too.
+pub fn widgets() -> Application {
+    configure_with(provider().subject::<Widget>()).create()
+}
+
+/// A widget of `owner` with every typed column set.
+pub async fn widget(owner: i64) -> laravel::Result<Widget> {
+    laravel::model::create!(Widget {
+        owner_id: Some(owner),
+        state: None,
+        amount: "12.50".parse::<laravel::numeric::Decimal>().ok(),
+        due_on: Some(laravel::time::civil::date(2026, 12, 24)),
+        token: "6f9619ff-8b86-d011-b42d-00cf4fc964ff"
+            .parse::<laravel::str::Uuid>()
+            .ok(),
+        opens: Some(laravel::time::civil::time(9, 30, 0, 0)),
+        deadline: None,
+        blob: Some(vec![0xde, 0xad]),
+        published_at: None,
+    })
+    .await
+}

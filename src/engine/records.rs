@@ -91,7 +91,7 @@ async fn initialize_null(
 ) -> Result<LifecycleState, LifecycleError> {
     let initial = target.definition.initial.clone();
     let encoded = target.encode(&initial);
-    let values = crate::subject::bind(Values::new(), &target.lifecycle, &encoded, None);
+    let values = crate::subject::bind(Values::new(), &target.lifecycle, &encoded, row.kind(&target.lifecycle));
     let affected = db::table(target.entry.table)
         .filter(col(target.entry.key).eq(target.id))
         .filter(col(target.lifecycle.as_str()).is_null())
@@ -103,7 +103,7 @@ async fn initialize_null(
             lifecycle: target.lifecycle.clone(),
         });
     }
-    set_cell(row, &target.lifecycle, &encoded);
+    row.set(&target.lifecycle, &encoded);
     let mut record = first_or_insert(target, &initial).await?;
     append_initial(target, row, &mut record, &initial, schedule_expiry).await?;
     Ok(record)
@@ -219,23 +219,6 @@ async fn append(
         occurred_at: time::now(),
     })
     .await
-}
-
-/// Replaces a column of the in-memory row.
-pub(crate) fn set_cell(row: &mut RawRow, column: &str, value: &Value) {
-    let cell = match value {
-        Value::Null => crate::subject::Cell::Null,
-        Value::Number(number) => number
-            .as_i64()
-            .map_or(crate::subject::Cell::Null, crate::subject::Cell::Int),
-        Value::String(text) => crate::subject::Cell::Text(text.clone()),
-        Value::Bool(flag) => crate::subject::Cell::Bool(*flag),
-        other => crate::subject::Cell::Json(other.clone()),
-    };
-    match row.0.iter_mut().find(|(name, _)| name == column) {
-        Some((_, existing)) => *existing = cell,
-        None => row.0.push((column.to_owned(), cell)),
-    }
 }
 
 /// `{transition: {count, last_at}}` helpers (the PHP `CounterBook`).

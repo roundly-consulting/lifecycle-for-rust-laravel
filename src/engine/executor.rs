@@ -141,7 +141,7 @@ pub(crate) async fn perform(
         }
     }
     let mut row = evaluation.row.clone();
-    let before = capture(&row, &captured);
+    let before = capture(&row, &captured)?;
     write(target, &mut row, &from, &to, &state.stamps).await?;
     let hook_context = |state: &str| StateHookContext {
         subject: target.subject(&row),
@@ -169,7 +169,7 @@ pub(crate) async fn perform(
             attribute: target.lifecycle.clone(),
         });
     }
-    let after = capture(&fresh, &captured);
+    let after = capture(&fresh, &captured)?;
     let mut stored = if LifecycleConfig::current().history_store_payload {
         evaluation.stored_context.clone()
     } else {
@@ -244,10 +244,10 @@ pub(crate) async fn perform(
 }
 
 /// The stored values of `columns` (missing ones as `null`).
-pub(crate) fn capture(row: &RawRow, columns: &[String]) -> Map<String, Value> {
+pub(crate) fn capture(row: &RawRow, columns: &[String]) -> Result<Map<String, Value>, LifecycleError> {
     columns
         .iter()
-        .map(|column| (column.clone(), row.json(column)))
+        .map(|column| Ok((column.clone(), row.stored(column)?)))
         .collect()
 }
 
@@ -265,7 +265,7 @@ pub(crate) async fn write(
     let mut written: Vec<(String, Value)> = Vec::new();
     let encoded = target.encode(to);
     if !same {
-        values = subject::bind(values, &target.lifecycle, &encoded, None);
+        values = subject::bind(values, &target.lifecycle, &encoded, row.kind(&target.lifecycle));
         written.push((target.lifecycle.clone(), encoded));
     }
     for column in stamps.iter().map(String::as_str).chain(target.entry.updated_at) {
@@ -290,7 +290,7 @@ pub(crate) async fn write(
         });
     }
     for (column, value) in &written {
-        records::set_cell(row, column, value);
+        row.set(column, value);
     }
     Ok(())
 }

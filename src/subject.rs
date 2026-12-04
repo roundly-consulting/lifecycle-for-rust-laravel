@@ -4,11 +4,12 @@
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
-use laravel::db::{self, AnyRow, FromRow, Values, col};
+use laravel::db::{self, AnyRow, Expr, FromRow, IntoExpr, Values, col};
 use laravel::model::{Changes, Model};
 use laravel::numeric::Decimal;
+use laravel::str::Uuid;
 use laravel::time::Timestamp;
-use laravel::time::civil::{Date, DateTime};
+use laravel::time::civil::{Date, DateTime, Time};
 use package_toolkit_for_rust_laravel::async_trait;
 use package_toolkit_for_rust_laravel::reference::{ModelRef, RefKey};
 use serde_json::{Map, Number, Value};
@@ -301,7 +302,7 @@ pub enum Cell {
     Float(f64),
     /// A boolean.
     Bool(bool),
-    /// Text (also SQLite dates and JSON).
+    /// Text (also SQLite dates and JSON, PostgreSQL uuids and times).
     Text(String),
     /// A time zone aware timestamp.
     Instant(Timestamp),
@@ -313,10 +314,50 @@ pub enum Cell {
     Json(Value),
     /// A decimal.
     Decimal(Decimal),
+    /// A non-NULL value of a column type the engine can't read (its database type name):
+    /// snapshots and quota scopes refuse it rather than mistake it for NULL.
+    Unsupported(String),
+}
+
+/// What a column holds, as far as binding a value back to it needs to know: PostgreSQL refuses
+/// a text bind for a `numeric`, `date`, `time`, `uuid` or timestamp column, where PHP's untyped
+/// PDO binds work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Kind {
+    #[default]
+    Text,
+    Instant,
+    Date,
+    Time,
+    Decimal,
+    Uuid,
+    Json,
+}
+
+impl Kind {
+    /// The kind a decoded value shows (SQLite and MySQL, which name no type for NULL).
+    const fn of(cell: &Cell) -> Self {
+        match cell {
+            Cell::Instant(_) | Cell::Civil(_) => Self::Instant,
+            Cell::Date(_) => Self::Date,
+            Cell::Decimal(_) => Self::Decimal,
+            Cell::Json(_) => Self::Json,
+            _ => Self::Text,
+        }
+    }
 }
 
 impl Cell {
-    fn read(row: &AnyRow, index: usize) -> Self {
+    fn read(row: &AnyRow, index: usize) -> (Self, Kind) {
+        if let Some(type_name) = postgres_type(row, index) {
+            return Self::read_postgres(row, index, &type_name);
+        }
+        let cell = Self::read_any(row, index);
+        let kind = Kind::of(&cell);
+        (cell, kind)
+    }
+
+    fn read_any(row: &AnyRow, index: usize) -> Self {
         macro_rules! attempt {
             ($($ty:ty => $make:expr),* $(,)?) => {$(
                 if let Ok(value) = row.try_get::<Option<$ty>>(index) {
@@ -335,14 +376,45 @@ impl Cell {
             Value => Self::Json,
             Decimal => Self::Decimal,
         );
-        Self::Null
+        Self::Unsupported("unknown".to_owned())
+    }
+
+    /// PostgreSQL names the column's type even for NULL, so the kind never depends on the value.
+    fn read_postgres(row: &AnyRow, index: usize, type_name: &str) -> (Self, Kind) {
+        fn get<T: laravel::db::Decode>(row: &AnyRow, index: usize, make: impl FnOnce(T) -> Cell) -> Option<Cell> {
+            row.try_get::<Option<T>>(index)
+                .ok()
+                .map(|value| value.map_or(Cell::Null, make))
+        }
+        let (cell, kind) = match type_name {
+            "BOOL" => (get(row, index, Self::Bool), Kind::Text),
+            "INT2" | "INT4" | "INT8" => (get(row, index, Self::Int), Kind::Text),
+            "FLOAT4" | "FLOAT8" => (get(row, index, Self::Float), Kind::Text),
+            "NUMERIC" => (get(row, index, Self::Decimal), Kind::Decimal),
+            "TIMESTAMPTZ" => (get(row, index, Self::Instant), Kind::Instant),
+            "TIMESTAMP" => (get(row, index, Self::Civil), Kind::Instant),
+            "DATE" => (get(row, index, Self::Date), Kind::Date),
+            "TIME" => (
+                get(row, index, |time: laravel::time::civil::Time| {
+                    Self::Text(time.to_string())
+                }),
+                Kind::Time,
+            ),
+            "UUID" => (get(row, index, Self::Text), Kind::Uuid),
+            "JSON" | "JSONB" => (get(row, index, Self::Json), Kind::Json),
+            _ => (get(row, index, Self::Text), Kind::Text),
+        };
+        (
+            cell.unwrap_or_else(|| Self::Unsupported(type_name.to_lowercase())),
+            kind,
+        )
     }
 
     /// The value as JSON: dates as stored text (`Y-m-d H:i:s`), decimals as text.
     #[must_use]
     pub fn to_json(&self) -> Value {
         match self {
-            Self::Null => Value::Null,
+            Self::Null | Self::Unsupported(_) => Value::Null,
             Self::Int(value) => Value::from(*value),
             Self::Float(value) => Number::from_f64(*value).map_or(Value::Null, Value::Number),
             Self::Bool(value) => Value::Bool(*value),
@@ -359,7 +431,7 @@ impl Cell {
     #[must_use]
     pub fn as_text(&self) -> Option<String> {
         match self {
-            Self::Null => None,
+            Self::Null | Self::Unsupported(_) => None,
             Self::Text(text) => Some(text.clone()),
             other => match other.to_json() {
                 Value::String(text) => Some(text),
@@ -385,22 +457,62 @@ impl Cell {
             _ => None,
         }
     }
+
+    /// A JSON value written to a column of `kind`, as the cell the row now holds.
+    fn from_json(value: &Value, kind: Kind) -> Self {
+        match value {
+            Value::Null => Self::Null,
+            Value::Bool(flag) => Self::Bool(*flag),
+            Value::Number(number) => number
+                .as_i64()
+                .map_or_else(|| Self::Float(number.as_f64().unwrap_or_default()), Self::Int),
+            Value::String(text) if kind == Kind::Instant => {
+                crate::time::parse(text).map_or_else(|| Self::Text(text.clone()), Self::Instant)
+            }
+            Value::String(text) => Self::Text(text.clone()),
+            other => Self::Json(other.clone()),
+        }
+    }
 }
 
-/// A host row: every column, in the order the database returned them.
+/// The PostgreSQL type name of a column, `None` on the other drivers.
+#[cfg(feature = "postgres")]
+fn postgres_type(row: &AnyRow, index: usize) -> Option<String> {
+    use laravel::db::sqlx::{Row as _, TypeInfo as _, ValueRef as _};
+    match row {
+        AnyRow::Postgres(native) => native
+            .try_get_raw(index)
+            .ok()
+            .map(|value| value.type_info().name().to_owned()),
+        _ => None,
+    }
+}
+
+/// The PostgreSQL type name of a column, `None` on the other drivers.
+#[cfg(not(feature = "postgres"))]
+const fn postgres_type(_row: &AnyRow, _index: usize) -> Option<String> {
+    None
+}
+
+/// A host row: every column, in the order the database returned them, with its kind.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct RawRow(pub Vec<(String, Cell)>);
+pub struct RawRow {
+    columns: Vec<(String, Cell, Kind)>,
+}
 
 impl FromRow for RawRow {
     fn from_row(row: &AnyRow) -> laravel::Result<Self> {
         let names: Vec<String> = row.column_names().into_iter().map(ToOwned::to_owned).collect();
-        Ok(Self(
-            names
+        Ok(Self {
+            columns: names
                 .into_iter()
                 .enumerate()
-                .map(|(index, name)| (name, Cell::read(row, index)))
+                .map(|(index, name)| {
+                    let (cell, kind) = Cell::read(row, index);
+                    (name, cell, kind)
+                })
                 .collect(),
-        ))
+        })
     }
 }
 
@@ -408,16 +520,37 @@ impl RawRow {
     /// A column.
     #[must_use]
     pub fn cell(&self, column: &str) -> Option<&Cell> {
-        self.0.iter().find(|(name, _)| name == column).map(|(_, cell)| cell)
+        self.columns
+            .iter()
+            .find(|(name, _, _)| name == column)
+            .map(|(_, cell, _)| cell)
+    }
+
+    /// What a column holds (text when the row has no such column).
+    pub(crate) fn kind(&self, column: &str) -> Kind {
+        self.columns
+            .iter()
+            .find(|(name, _, _)| name == column)
+            .map_or_default(|(_, _, kind)| *kind)
+    }
+
+    /// Replaces a column's value after a write, keeping its kind.
+    pub(crate) fn set(&mut self, column: &str, value: &Value) {
+        if let Some((_, cell, kind)) = self.columns.iter_mut().find(|(name, _, _)| name == column) {
+            *cell = Cell::from_json(value, *kind);
+        } else {
+            self.columns
+                .push((column.to_owned(), Cell::from_json(value, Kind::Text), Kind::Text));
+        }
     }
 
     /// The row as the context guards see.
     #[must_use]
     pub fn subject(&self, entry: &SubjectEntry, id: i64) -> Subject {
         let attributes: Map<String, Value> = self
-            .0
+            .columns
             .iter()
-            .map(|(name, cell)| (name.clone(), cell.to_json()))
+            .map(|(name, cell, _)| (name.clone(), cell.to_json()))
             .collect();
         Subject {
             reference: Some(entry.reference(id)),
@@ -429,6 +562,17 @@ impl RawRow {
     #[must_use]
     pub fn json(&self, column: &str) -> Value {
         self.cell(column).map_or(Value::Null, Cell::to_json)
+    }
+
+    /// A column as JSON for a snapshot or a quota scope: refuses a type the engine can't read,
+    /// which would otherwise be stored (and restored) as NULL.
+    pub(crate) fn stored(&self, column: &str) -> Result<Value, LifecycleError> {
+        match self.cell(column) {
+            Some(Cell::Unsupported(type_name)) => Err(LifecycleError::usage(format!(
+                "The column [{column}] has the type [{type_name}], which the lifecycle engine can't read: it can't be snapshotted or scope a quota."
+            ))),
+            cell => Ok(cell.map_or(Value::Null, Cell::to_json)),
+        }
     }
 
     /// Whether the row is soft-deleted.
@@ -447,24 +591,38 @@ pub(crate) async fn read(entry: &SubjectEntry, id: i64, lock: bool) -> Result<Op
     Ok(query.first::<RawRow>().await?)
 }
 
-/// A JSON value as a bound value, typed like the column's current `hint`.
-pub(crate) fn bind(values: Values, column: &str, value: &Value, hint: Option<&Cell>) -> Values {
-    match (value, hint) {
-        // An untyped SQL `null`: PostgreSQL refuses a text-typed NULL in a timestamp column.
-        (Value::Null, _) => values.set(column, Option::<laravel::db::Expr>::None),
-        (Value::Bool(flag), _) => values.set(column, *flag),
-        (Value::Number(number), _) => match number.as_i64() {
-            Some(int) => values.set(column, int),
-            None => values.set(column, number.as_f64().unwrap_or_default()),
+/// A JSON value as an expression typed for a column of `kind`: an untyped SQL `null`
+/// (PostgreSQL refuses a text-typed NULL in a timestamp column), and text parsed into the
+/// column's type, as PHP's untyped PDO binds let the database do.
+pub(crate) fn typed(value: &Value, kind: Kind) -> Expr {
+    match value {
+        Value::Null => Option::<Expr>::None.into_expr(),
+        Value::Bool(flag) => flag.into_expr(),
+        Value::Number(number) => match number.as_i64() {
+            Some(int) => int.into_expr(),
+            None => number.as_f64().unwrap_or_default().into_expr(),
         },
-        (Value::String(text), Some(Cell::Instant(_) | Cell::Civil(_))) => match crate::time::parse(text) {
-            Some(instant) => values.set(column, instant),
-            None => values.set(column, text.clone()),
-        },
-        (Value::String(text), Some(Cell::Json(_))) => values.set(column, Value::String(text.clone())),
-        (Value::String(text), _) => values.set(column, text.clone()),
-        (other, _) => values.set(column, other.clone()),
+        Value::String(text) => typed_text(text, kind),
+        other => other.clone().into_expr(),
     }
+}
+
+fn typed_text(text: &str, kind: Kind) -> Expr {
+    let parsed = match kind {
+        Kind::Text => None,
+        Kind::Instant => crate::time::parse(text).map(IntoExpr::into_expr),
+        Kind::Date => Date::strptime("%Y-%m-%d", text.trim()).ok().map(IntoExpr::into_expr),
+        Kind::Time => text.trim().parse::<Time>().ok().map(IntoExpr::into_expr),
+        Kind::Decimal => text.trim().parse::<Decimal>().ok().map(IntoExpr::into_expr),
+        Kind::Uuid => text.trim().parse::<Uuid>().ok().map(IntoExpr::into_expr),
+        Kind::Json => Some(Value::String(text.to_owned()).into_expr()),
+    };
+    parsed.unwrap_or_else(|| text.to_owned().into_expr())
+}
+
+/// A JSON value bound to `column`, typed for the column's `kind`.
+pub(crate) fn bind(values: Values, column: &str, value: &Value, kind: Kind) -> Values {
+    values.set(column, typed(value, kind))
 }
 
 /// Runs the package's work on a subject inside its tenant context (the PHP

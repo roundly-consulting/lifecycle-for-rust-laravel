@@ -11,7 +11,7 @@ use crate::data::Denial;
 use crate::definition::{QuotaMax, QuotaRule};
 use crate::enums::DenialCode;
 use crate::error::LifecycleError;
-use crate::subject::{Cell, RawRow};
+use crate::subject::{self, RawRow};
 use crate::time;
 
 /// The quota rows of the transition being evaluated.
@@ -73,7 +73,10 @@ pub(crate) async fn entering(
                     quota.name, target.entry.table
                 )));
             }
-            let value = scope_values.get(column).cloned().unwrap_or_else(|| row.json(column));
+            let value = match scope_values.get(column) {
+                Some(value) => value.clone(),
+                None => row.stored(column)?,
+            };
             values.push((column.clone(), value));
         }
         let key = serde_json::to_string(&values.iter().map(|(_, value)| value).collect::<Vec<_>>())
@@ -98,19 +101,7 @@ pub(crate) async fn entering(
         for (column, value) in &values {
             query = match value {
                 Value::Null => query.filter(col(column.as_str()).is_null()),
-                Value::Bool(flag) => query.filter(col(column.as_str()).eq(*flag)),
-                Value::Number(number) => match number.as_i64() {
-                    Some(int) => query.filter(col(column.as_str()).eq(int)),
-                    None => query.filter(col(column.as_str()).eq(number.as_f64().unwrap_or_default())),
-                },
-                Value::String(text) => match row.cell(column) {
-                    Some(Cell::Instant(_) | Cell::Civil(_)) => match time::parse(text) {
-                        Some(instant) => query.filter(col(column.as_str()).eq(instant)),
-                        None => query.filter(col(column.as_str()).eq(text.clone())),
-                    },
-                    _ => query.filter(col(column.as_str()).eq(text.clone())),
-                },
-                other => query.filter(col(column.as_str()).eq(other.to_string())),
+                value => query.filter(col(column.as_str()).eq(subject::typed(value, row.kind(column)))),
             };
         }
         if let Some(deleted_at) = target.entry.deleted_at {

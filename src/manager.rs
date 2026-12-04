@@ -73,7 +73,7 @@ impl LifecycleApi for LifecycleManager {
     }
 
     async fn schedule(&self, request: ScheduleRequest) -> Result<ScheduledTransition, LifecycleError> {
-        ScheduleTransition::new().execute(request).await
+        Box::pin(ScheduleTransition::new().execute(request)).await
     }
 
     async fn cancel_scheduled(&self, request: CancelScheduleRequest) -> Result<bool, LifecycleError> {
