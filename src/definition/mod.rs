@@ -493,13 +493,14 @@ impl StateBuilder {
         self
     }
 
-    /// Runs after the state is entered.
+    /// Runs when a transition enters this state: after the state write, the `on_exit` hooks of
+    /// the state left and the handler, inside the transaction (never on a self-transition).
     pub fn on_enter(&mut self, hook: impl StateHook + 'static) -> &mut Self {
         self.on_enter.push(Arc::new(hook));
         self
     }
 
-    /// A closure run after the state is entered.
+    /// A closure [`on_enter`](Self::on_enter) hook.
     pub fn on_enter_fn(
         &mut self,
         hook: impl Fn(&StateHookContext) -> laravel::Result<()> + Send + Sync + 'static,
@@ -508,13 +509,15 @@ impl StateBuilder {
         self
     }
 
-    /// Runs before the state is left.
+    /// Runs when a transition leaves this state: as in PHP, after the state column is already
+    /// written (the hook's subject holds the new state), before the handler and the `on_enter`
+    /// hooks, inside the transaction (never on a self-transition). An error rolls it all back.
     pub fn on_exit(&mut self, hook: impl StateHook + 'static) -> &mut Self {
         self.on_exit.push(Arc::new(hook));
         self
     }
 
-    /// A closure run before the state is left.
+    /// A closure [`on_exit`](Self::on_exit) hook.
     pub fn on_exit_fn(
         &mut self,
         hook: impl Fn(&StateHookContext) -> laravel::Result<()> + Send + Sync + 'static,

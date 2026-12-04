@@ -251,6 +251,14 @@ impl Definition for WidgetLifecycle {
             .quota_named(1, ["owner_id"], "per_owner")
             .stamps(["published_at"]);
         lifecycle.state("closed").quota_named(5, ["token"], "per_token");
+        lifecycle.state("draft").on_exit_fn(|context| {
+            record_step(&context.subject, "exit");
+            Ok(())
+        });
+        lifecycle.state("active").on_enter_fn(|context| {
+            record_step(&context.subject, "enter");
+            Ok(())
+        });
         lifecycle
             .state("priced")
             .quota_named(5, ["amount", "due_on"], "per_price");
@@ -284,6 +292,7 @@ impl Definition for WidgetLifecycle {
             .allow_system()
             .irreversible()
             .handled_by_fn(|context| {
+                record_step(&context.subject, "handler");
                 if let (Ok(mut seen), Some(id)) = (SEEN.lock(), context.subject.id()) {
                     seen.push((
                         id,
@@ -319,6 +328,15 @@ pub type Seen = (i64, Option<String>, Option<String>);
 
 /// Every [`Seen`] so far.
 pub static SEEN: std::sync::Mutex<Vec<Seen>> = std::sync::Mutex::new(Vec::new());
+
+/// The hooks and handlers widgets ran, in order, keyed by owner, with the state their subject held.
+pub static STEPS: std::sync::Mutex<Vec<(i64, &'static str, Option<String>)>> = std::sync::Mutex::new(Vec::new());
+
+fn record_step(subject: &lifecycle_for_rust_laravel::context::Subject, step: &'static str) {
+    if let (Ok(mut steps), Some(owner)) = (STEPS.lock(), subject.get::<i64>("owner_id")) {
+        steps.push((owner, step, subject.get::<String>("state")));
+    }
+}
 
 /// A handler that moves the widget into owner 1's quota partition.
 pub struct MoveToOwnerOne;

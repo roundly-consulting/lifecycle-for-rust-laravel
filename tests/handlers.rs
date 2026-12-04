@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{SEEN, Widget, widget};
+use common::{SEEN, STEPS, Widget, widget};
 use laravel::db::{self, col};
 use laravel::testing::prelude::*;
 use lifecycle_for_rust_laravel::{LifecycleError, lifecycle_of};
@@ -39,5 +39,28 @@ async fn a_handler_may_not_move_the_subject_to_another_quota_partition(app: Appl
         .await?;
     assert_eq!(active, [first.id]);
     assert_eq!(Widget::find(second.id).await?.and_then(|row| row.owner_id), Some(2));
+    Ok(())
+}
+
+#[laravel::test(app = common::widgets)]
+async fn hooks_and_the_handler_run_in_the_php_order(app: Application) -> laravel::Result<()> {
+    let _ = &app;
+    let item = widget(31).await?;
+    lifecycle_of(&item).as_system().apply("inspect").await?;
+    let steps: Vec<(&str, Option<String>)> = STEPS.lock().map_or_else(
+        |_| Vec::new(),
+        |steps| {
+            steps
+                .iter()
+                .filter(|(owner, _, _)| *owner == 31)
+                .map(|(_, step, state)| (*step, state.clone()))
+                .collect()
+        },
+    );
+    let active = Some("active".to_owned());
+    assert_eq!(
+        steps,
+        [("exit", active.clone()), ("handler", active.clone()), ("enter", active)]
+    );
     Ok(())
 }
