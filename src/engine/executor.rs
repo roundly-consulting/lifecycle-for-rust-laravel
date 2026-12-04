@@ -10,7 +10,7 @@ use super::pipeline::{self, Evaluation};
 use super::records::{self, counters};
 use super::{Mode, Target, quotas, schedules, transaction};
 use crate::config::LifecycleConfig;
-use crate::context::StateHookContext;
+use crate::context::{StateHookContext, TransitionContext};
 use crate::data::{Decision, Payload, TransitionRequest, TransitionResult};
 use crate::enums::TransitionKind;
 use crate::error::LifecycleError;
@@ -143,6 +143,12 @@ pub(crate) async fn perform(
     let mut row = evaluation.row.clone();
     let before = capture(&row, &captured)?;
     write(target, &mut row, &from, &to, &state.stamps).await?;
+    // Handlers and hooks see the subject after the compare-and-swap, as PHP syncs the model.
+    let written = TransitionContext {
+        subject: target.subject(&row),
+        ..context.clone()
+    };
+    let context = &written;
     let hook_context = |state: &str| StateHookContext {
         subject: target.subject(&row),
         lifecycle: target.lifecycle.clone(),
@@ -163,6 +169,7 @@ pub(crate) async fn perform(
         }
     }
     let fresh = target.row(true).await?;
+    quotas::guard_scope(target, &to, same, &row, &fresh)?;
     if target.raw_state(&fresh).as_deref() != target.raw_state(&row).as_deref() {
         return Err(LifecycleError::DirectStateWrite {
             subject: target.describe(),

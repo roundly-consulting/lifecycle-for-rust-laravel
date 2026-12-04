@@ -278,11 +278,53 @@ impl Definition for WidgetLifecycle {
             .to("closed")
             .allow_system();
         lifecycle
+            .transition("inspect")
+            .from(["draft"])
+            .to("active")
+            .allow_system()
+            .irreversible()
+            .handled_by_fn(|context| {
+                if let (Ok(mut seen), Some(id)) = (SEEN.lock(), context.subject.id()) {
+                    seen.push((
+                        id,
+                        context.subject.get::<String>("state"),
+                        context.subject.get::<String>("published_at"),
+                    ));
+                }
+                Ok(())
+            });
+        lifecycle
+            .transition("steal")
+            .from(["draft"])
+            .to("active")
+            .allow_system()
+            .handled_by(MoveToOwnerOne);
+        lifecycle
             .transition("stash")
             .from(["draft"])
             .to("closed")
             .allow_system()
             .snapshots(["blob"]);
+    }
+}
+
+/// What the `inspect` handler saw of one widget: id, state, `published_at`.
+pub type Seen = (i64, Option<String>, Option<String>);
+
+/// Every [`Seen`] so far.
+pub static SEEN: std::sync::Mutex<Vec<Seen>> = std::sync::Mutex::new(Vec::new());
+
+/// A handler that moves the widget into owner 1's quota partition.
+pub struct MoveToOwnerOne;
+
+#[package_toolkit_for_rust_laravel::async_trait]
+impl lifecycle_for_rust_laravel::context::TransitionHandler for MoveToOwnerOne {
+    async fn handle(&self, context: &lifecycle_for_rust_laravel::context::TransitionContext) -> laravel::Result<()> {
+        laravel::db::table("widgets")
+            .filter(laravel::db::col("id").eq(context.subject.id().unwrap_or_default()))
+            .update(laravel::db::Values::new().set("owner_id", 1_i64))
+            .await?;
+        Ok(())
     }
 }
 
