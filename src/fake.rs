@@ -14,6 +14,7 @@ use crate::data::{
     ScheduleRequest, ScheduledTransition, SweepOptions, SweepResult, TransitionAttempt, TransitionRequest,
     TransitionResult, UnfreezeRequest,
 };
+use crate::engine::{Target, pipeline};
 use crate::enums::{DenialCode, ExpiryChange};
 use crate::error::LifecycleError;
 use crate::manager::LifecycleManager;
@@ -88,7 +89,9 @@ fn denial(transition: &str, code: DenialCode, message: Option<&str>) -> Denial {
 }
 
 impl LifecycleFake {
-    /// Denies the next apply or check of `transition` with `code`.
+    /// Denies the next apply or schedule of `transition` with `code` (checks see it until then).
+    /// As in PHP, the transition is resolved first (a target state counts too) and the real
+    /// checks run before: a structural refusal wins and keeps the denial armed.
     pub fn deny_next(&self, transition: &str, code: DenialCode, message: Option<&str>) -> &Self {
         if let Ok(mut once) = self.once.lock() {
             once.insert(transition.to_owned(), denial(transition, code, message));
@@ -96,7 +99,8 @@ impl LifecycleFake {
         self
     }
 
-    /// Denies every apply and check of `transition` with `code`.
+    /// Denies every apply, schedule and check of `transition` with `code`, resolved as
+    /// [`deny_next`](Self::deny_next) does.
     pub fn deny(&self, transition: &str, code: DenialCode, message: Option<&str>) -> &Self {
         if let Ok(mut sticky) = self.sticky.lock() {
             sticky.insert(transition.to_owned(), denial(transition, code, message));
@@ -494,6 +498,26 @@ impl LifecycleFake {
     }
 }
 
+/// The transition a request resolves to from the subject's stored state, as PHP's fake resolves
+/// it before its own denials: `None` when it doesn't resolve, so the real engine refuses it
+/// structurally (and a one-shot denial stays armed).
+async fn resolved(request: &TransitionRequest) -> Option<String> {
+    let target = Target::of(request.subject.as_ref()?, request.lifecycle.as_deref())
+        .await
+        .ok()?;
+    let row = target.row(false).await.ok()?;
+    let current = target.current(&row).ok()?;
+    match pipeline::resolve(
+        &target.definition,
+        request.transition.as_deref(),
+        request.target.as_deref(),
+        &current,
+    ) {
+        Ok(Ok(transition)) => Some(transition.name),
+        _ => None,
+    }
+}
+
 fn outcome<T>(call: &mut RecordedCall, result: &Result<T, LifecycleError>, succeeded: impl Fn(&T) -> bool) {
     match result {
         Ok(value) => call.succeeded = succeeded(value),
@@ -509,8 +533,13 @@ impl LifecycleApi for LifecycleFake {
     async fn apply(&self, request: TransitionRequest) -> Result<TransitionResult, LifecycleError> {
         let mut call = RecordedCall::new("apply", request.subject.clone());
         call.transition.clone_from(&request.transition);
-        if let Some(denial) = self.forced(request.transition.as_deref(), true) {
+        if let Some(name) = resolved(&request).await
+            && self.forced(Some(&name), false).is_some()
+            && self.real.check(request.clone()).await?.allowed
+            && let Some(denial) = self.forced(Some(&name), true)
+        {
             let decision = Decision::deny(vec![denial]);
+            call.transition = Some(name);
             call.denied = Some(decision.clone());
             self.record(call);
             return Err(LifecycleError::TransitionDenied(Box::new(decision)));
@@ -542,10 +571,15 @@ impl LifecycleApi for LifecycleFake {
     }
 
     async fn check(&self, request: TransitionRequest) -> Result<Decision, LifecycleError> {
-        if let Some(denial) = self.forced(request.transition.as_deref(), false) {
-            return Ok(Decision::deny(vec![denial]));
-        }
-        self.real.check(request).await
+        let forced = match resolved(&request).await {
+            Some(name) => self.forced(Some(&name), false),
+            None => None,
+        };
+        let decision = self.real.check(request).await?;
+        Ok(match forced {
+            Some(denial) if decision.allowed => Decision::deny(vec![denial]),
+            _ => decision,
+        })
     }
 
     async fn available(&self, query: AvailableTransitionsQuery) -> Result<Vec<AvailableTransition>, LifecycleError> {
@@ -602,6 +636,20 @@ impl LifecycleApi for LifecycleFake {
         let mut call = RecordedCall::new("schedule", Some(request.subject.clone()));
         call.transition = Some(request.transition.clone());
         call.to = Some(crate::time::iso(crate::time::second(request.at)));
+        let structural = TransitionRequest {
+            subject: Some(request.subject.clone()),
+            lifecycle: request.lifecycle.clone(),
+            transition: Some(request.transition.clone()),
+            ..TransitionRequest::default()
+        };
+        if let Some(name) = resolved(&structural).await
+            && let Some(denial) = self.forced(Some(&name), true)
+        {
+            let decision = Decision::deny(vec![denial]);
+            call.denied = Some(decision.clone());
+            self.record(call);
+            return Err(LifecycleError::TransitionDenied(Box::new(decision)));
+        }
         let result = self.real.schedule(request).await;
         outcome(&mut call, &result, |_| true);
         self.record(call);

@@ -124,3 +124,69 @@ async fn the_fake_covers_schedules_and_adoption(app: Application) -> laravel::Re
     lifecycle_of(&ticket).on("stage").allowed_transitions(true).await?;
     Ok(())
 }
+
+#[laravel::test(app = common::create)]
+async fn a_denial_follows_the_transition_however_it_is_reached(app: Application) -> laravel::Result<()> {
+    let fake = faked(&app);
+    let user = create!(User { name: "Ada" }).await?;
+    let listing = create!(Listing {
+        user_id: Some(user.id),
+        status: None
+    })
+    .await?;
+    let subject = ModelRef::of(&listing);
+    fake.deny_next("publish", DenialCode::GuardFailed, None);
+    let error = lifecycle_of(&listing)
+        .by(&user)
+        .transition_to("active")
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.decision().map(lifecycle_for_rust_laravel::Decision::codes),
+        Some(vec!["guard_failed".to_owned()])
+    );
+    fake.assert_transition_denied(&subject, Some("publish"), None);
+    assert_eq!(lifecycle_of(&listing).state().await?, "draft");
+
+    fake.deny("publish", DenialCode::GuardFailed, None);
+    let at = lifecycle_for_rust_laravel::time::now() + 1.hours();
+    let error = lifecycle_of(&listing)
+        .as_system()
+        .schedule("publish", at)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.decision().map(lifecycle_for_rust_laravel::Decision::codes),
+        Some(vec!["guard_failed".to_owned()])
+    );
+    assert_eq!(lifecycle_of(&listing).scheduled().await?, []);
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn a_structural_refusal_comes_before_the_fake_denial(app: Application) -> laravel::Result<()> {
+    let fake = faked(&app);
+    let user = create!(User { name: "Ada" }).await?;
+    let listing = create!(Listing {
+        user_id: Some(user.id),
+        status: None
+    })
+    .await?;
+    fake.deny_next("close", DenialCode::GuardFailed, None);
+    // `close` leaves `active` only: PHP resolves the transition first and refuses it as such.
+    let decision = lifecycle_of(&listing).by(&user).check("close").await?;
+    assert_eq!(decision.codes(), ["not_from_current_state"]);
+    let error = lifecycle_of(&listing).by(&user).apply("close").await.unwrap_err();
+    assert_eq!(
+        error.decision().map(lifecycle_for_rust_laravel::Decision::codes),
+        Some(vec!["not_from_current_state".to_owned()])
+    );
+    lifecycle_of(&listing).by(&user).apply("publish").await?;
+    // The structural refusal didn't use up the one-shot denial.
+    let error = lifecycle_of(&listing).by(&user).apply("close").await.unwrap_err();
+    assert_eq!(
+        error.decision().map(lifecycle_for_rust_laravel::Decision::codes),
+        Some(vec!["guard_failed".to_owned()])
+    );
+    Ok(())
+}
