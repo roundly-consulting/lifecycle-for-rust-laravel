@@ -1,0 +1,126 @@
+//! The fake: records every call and forwards it to the real engine.
+
+mod common;
+
+use std::sync::Arc;
+
+use common::{Listing, User};
+use laravel::model::create;
+use laravel::testing::prelude::*;
+use lifecycle_for_rust_laravel::data::{PruneOptions, SweepOptions};
+use lifecycle_for_rust_laravel::enums::DenialCode;
+use lifecycle_for_rust_laravel::{Interval, LifecycleApi, LifecycleFake, lifecycle, lifecycle_of};
+use package_toolkit_for_rust_laravel::reference::ModelRef;
+
+fn faked(app: &Application) -> Arc<LifecycleFake> {
+    let fake = Arc::new(LifecycleFake::default());
+    app.swap_as(Arc::clone(&fake) as Arc<dyn LifecycleApi>);
+    fake
+}
+
+#[laravel::test(app = common::create)]
+async fn the_fake_records_and_forwards(app: Application) -> laravel::Result<()> {
+    let fake = faked(&app);
+    let user = create!(User { name: "Ada" }).await?;
+    let listing = create!(Listing {
+        user_id: Some(user.id),
+        status: None
+    })
+    .await?;
+    let subject = ModelRef::of(&listing);
+    fake.assert_nothing_transitioned();
+    lifecycle_of(&listing).by(&user).apply("publish").await?;
+    fake.assert_transitioned(&subject, Some("publish"));
+    fake.assert_transitioned_to(&subject, "active");
+    fake.assert_not_transitioned(&subject, Some("close"));
+    assert_eq!(lifecycle_of(&listing).state().await?, "active");
+
+    lifecycle_of(&listing).freeze(None).await?;
+    fake.assert_frozen(&subject);
+    lifecycle_of(&listing).unfreeze().await?;
+    fake.assert_unfrozen(&subject);
+
+    lifecycle_of(&listing).extend(Interval::days(1)).await?;
+    fake.assert_expiry_changed(&subject, None);
+
+    lifecycle().await?.sweep(None, None).await?;
+    fake.assert_swept(Some(1));
+    lifecycle().await?.send_expiry_warnings(SweepOptions::default()).await?;
+    fake.assert_warned(Some(1));
+    lifecycle()
+        .await?
+        .prune(PruneOptions {
+            history_older_than_days: Some(30),
+            ..PruneOptions::default()
+        })
+        .await?;
+    fake.assert_pruned();
+    lifecycle_of(&listing).by(&user).rollback(false).await?;
+    fake.assert_rolled_back(&subject);
+    fake.assert_nothing_scheduled();
+    fake.assert_nothing_cancelled();
+    fake.assert_nothing_retried();
+    fake.assert_nothing_adopted();
+    assert_ne!(fake.recorded().len(), 0);
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn the_fake_denies_on_request(app: Application) -> laravel::Result<()> {
+    let fake = faked(&app);
+    let user = create!(User { name: "Ada" }).await?;
+    let listing = create!(Listing {
+        user_id: Some(user.id),
+        status: None
+    })
+    .await?;
+    let subject = ModelRef::of(&listing);
+    fake.deny_next("publish", DenialCode::GuardFailed, Some("Not today"));
+    let error = lifecycle_of(&listing).by(&user).apply("publish").await.unwrap_err();
+    assert_eq!(
+        error.decision().map(lifecycle_for_rust_laravel::Decision::messages),
+        Some(vec!["Not today".to_owned()])
+    );
+    fake.assert_transition_denied(&subject, Some("publish"), Some(DenialCode::GuardFailed));
+    lifecycle_of(&listing).by(&user).apply("publish").await?;
+    fake.deny("close", DenialCode::Frozen, None);
+    assert!(!lifecycle_of(&listing).by(&user).can("close").await?);
+    assert!(lifecycle_of(&listing).by(&user).apply("close").await.is_err());
+    assert!(lifecycle_of(&listing).by(&user).apply("close").await.is_err());
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn the_fake_covers_schedules_and_adoption(app: Application) -> laravel::Result<()> {
+    let fake = faked(&app);
+    fake.assert_not_swept();
+    fake.assert_not_warned();
+    fake.assert_not_pruned();
+    fake.assert_no_expiry_changed();
+    fake.assert_nothing_frozen();
+    fake.assert_nothing_unfrozen();
+    fake.assert_nothing_rolled_back();
+    let ticket = create!(common::Ticket {
+        priority: None,
+        stage: None
+    })
+    .await?;
+    let subject = ModelRef::of(&ticket);
+    let stage = lifecycle_of(&ticket).on("stage");
+    stage.apply("open").await?;
+    let at = lifecycle_for_rust_laravel::time::now() + 1.hours();
+    stage.schedule("close", at).await?;
+    fake.assert_scheduled(&subject, "close", Some(at));
+    stage.cancel_scheduled("close").await?;
+    fake.assert_schedule_cancelled(&subject, Some("close"));
+    lifecycle().await?.retry_schedule(999_999).await?;
+    fake.assert_schedule_retried(None);
+    lifecycle()
+        .await?
+        .adopt(subject.clone(), Some("stage".to_owned()))
+        .await?;
+    fake.assert_adopted(Some(&subject));
+    lifecycle_of(&ticket).on("stage").check("close").await?;
+    lifecycle_of(&ticket).on("stage").allowed_transitions(true).await?;
+    Ok(())
+}

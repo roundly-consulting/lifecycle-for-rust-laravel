@@ -1,0 +1,4 @@
+{
+    "valid_transition": "The :attribute is not a transition that can be applied.",
+    "valid_state": "The :attribute is not a valid state."
+}

@@ -1,0 +1,147 @@
+{
+    "lifecycle": {
+        "lifecycle": "status",
+        "state": "active",
+        "state_label": "Active",
+        "terminal": false,
+        "entered_at": "2026-10-02T08:00:00+00:00",
+        "version": 2,
+        "frozen": null,
+        "expiry": {
+            "expires_at": "2026-11-01T08:00:00+00:00",
+            "due_at": "2026-11-04T08:00:00+00:00",
+            "in_grace": false
+        },
+        "allowed_transitions": [
+            {
+                "name": "close",
+                "label": "Close",
+                "to": "closed",
+                "to_label": "Closed",
+                "allowed": true,
+                "denials": [],
+                "requires_reason": false,
+                "payload_fields": [
+                    "note"
+                ],
+                "available_at": null
+            },
+            {
+                "name": "expire",
+                "label": "Expire",
+                "to": "expired",
+                "to_label": "Expired",
+                "allowed": false,
+                "denials": [
+                    {
+                        "code": "system_only",
+                        "message": "Only the system can perform \"Expire\".",
+                        "params": {
+                            "transition": "Expire",
+                            "state": "Active"
+                        },
+                        "retry_after": null,
+                        "errors": []
+                    }
+                ],
+                "requires_reason": false,
+                "payload_fields": [],
+                "available_at": null
+            },
+            {
+                "name": "archive",
+                "label": "Archive",
+                "to": "archived",
+                "to_label": "Archived",
+                "allowed": true,
+                "denials": [],
+                "requires_reason": false,
+                "payload_fields": [],
+                "available_at": null
+            }
+        ],
+        "last_transition": {
+            "id": 2,
+            "kind": "transition",
+            "transition": "publish",
+            "from": "draft",
+            "to": "active",
+            "actor": {
+                "id": 1,
+                "type": "User"
+            },
+            "system": false,
+            "reason": null,
+            "occurred_at": "2026-10-02T08:00:00+00:00",
+            "reverted": false
+        }
+    },
+    "decision": {
+        "allowed": false,
+        "retry_after": "2026-10-02T09:00:00+00:00",
+        "denials": [
+            {
+                "code": "cooldown_active",
+                "message": "\"Reopen\" was performed recently. Try again from 2026-10-02 11:00.",
+                "params": {
+                    "transition": "Reopen",
+                    "state": "Closed",
+                    "at": "2026-10-02 11:00"
+                },
+                "retry_after": "2026-10-02T09:00:00+00:00",
+                "errors": []
+            }
+        ]
+    },
+    "retryable_decision": {
+        "allowed": false,
+        "retry_after": "2026-10-02T09:00:00+00:00",
+        "denials": [
+            {
+                "code": "cooldown_active",
+                "message": "\"Reopen\" was performed recently. Try again from 2026-10-02 11:00.",
+                "params": {
+                    "transition": "Reopen",
+                    "state": "Closed",
+                    "at": "2026-10-02 11:00"
+                },
+                "retry_after": "2026-10-02T09:00:00+00:00",
+                "errors": []
+            }
+        ]
+    },
+    "transition_record": {
+        "id": 5,
+        "kind": "transition",
+        "transition": "close",
+        "from": "active",
+        "to": "closed",
+        "actor": {
+            "id": 1,
+            "type": "User"
+        },
+        "system": false,
+        "reason": null,
+        "occurred_at": "2026-10-02T08:00:00+00:00",
+        "reverted": false
+    },
+    "transition_record_with_context": {
+        "id": 5,
+        "kind": "transition",
+        "transition": "close",
+        "from": "active",
+        "to": "closed",
+        "actor": {
+            "id": 1,
+            "type": "User"
+        },
+        "system": false,
+        "reason": null,
+        "occurred_at": "2026-10-02T08:00:00+00:00",
+        "reverted": false,
+        "context": {
+            "note": "Sold"
+        },
+        "snapshot": null
+    }
+}

@@ -1,62 +1,78 @@
 //! The README's usage example, run as written.
 
-use std::sync::Arc;
+mod common;
 
+use common::User;
+use laravel::foundation::ApplicationBuilder;
+use laravel::model::{create, model};
 use laravel::testing::prelude::*;
-use package_template_for_rust_laravel::{
-    PackageTemplateApi, PackageTemplateFake, PackageTemplateServiceProvider, package_template,
+use laravel::time::Timestamp;
+use lifecycle_for_rust_laravel::{
+    Definition, LifecycleBuilder, LifecycleServiceProvider, LifecycleSubject, Lifecycles, lifecycle_of,
 };
-use package_toolkit_for_rust_laravel::locale;
+
+#[model(table = "listings", morph = "readme_listing")]
+struct Listing {
+    id: i64,
+    user_id: Option<i64>,
+    #[default]
+    title: String,
+    status: Option<String>,
+    published_at: Option<Timestamp>,
+    expires_at: Option<Timestamp>,
+    created_at: Option<Timestamp>,
+    updated_at: Option<Timestamp>,
+    deleted_at: Option<Timestamp>,
+}
+
+struct ListingLifecycle;
+
+impl Definition for ListingLifecycle {
+    #[rustfmt::skip]
+    fn define(&self, lifecycle: &mut LifecycleBuilder) {
+        lifecycle.states(["draft", "active", "closed", "expired"]).initial("draft");
+
+        lifecycle.state("active")
+            .ttl("30 days").expires_via("expire")
+            .quota(5, ["user_id"]);                 // at most 5 active listings per user
+
+        lifecycle.transition("publish").from(["draft"]).to("active")
+            .authorize(async |context| context.actor.is_some());
+        lifecycle.transition("close").from(["active"]).to("closed").requires_reason();
+        lifecycle.transition("expire").from(["active"]).to("expired").system_only();
+    }
+}
+
+impl LifecycleSubject for Listing {
+    fn lifecycles(lifecycles: &mut Lifecycles) {
+        lifecycles.attach("status", &ListingLifecycle);
+    }
+}
+
+fn configure() -> ApplicationBuilder {
+    common::configure_with(LifecycleServiceProvider::new().subject::<Listing>())
+}
 
 fn create() -> Application {
-    testing_for_rust_laravel::app::configure(env!("CARGO_MANIFEST_DIR"), PackageTemplateServiceProvider).create()
+    configure().create()
 }
 
-fn create_repeating() -> Application {
-    testing_for_rust_laravel::app::configure(env!("CARGO_MANIFEST_DIR"), PackageTemplateServiceProvider)
-        .with_envs([("PACKAGE_TEMPLATE_REPEAT", "2")])
-        .create()
-}
-
+#[rustfmt::skip]
 #[laravel::test(app = create)]
 async fn the_readme_example_works(app: Application) -> laravel::Result<()> {
     let _ = &app;
-    assert_eq!(package_template().await?.greet("Ada").await?, "Hello, Ada!");
+    let user = create!(User { name: "Ada" }).await?;
+    let listing = create!(Listing { user_id: Some(user.id), status: None }).await?;
 
-    locale::set("sk");
-    assert_eq!(package_template().await?.greet("Ada").await?, "Ahoj, Ada!");
+    lifecycle_of(&listing).by(&user).apply("publish").await?;          // draft → active
+
+    assert!(lifecycle_of(&listing).can("close").await?);                // true
+    lifecycle_of(&listing).because("Sold elsewhere").apply("close").await?;
+
+    lifecycle_of(&listing).rollback(false).await?;                      // undo the last transition
+    let history = lifecycle_of(&listing).history(10).await?;            // who did what, when and why
+
+    assert_eq!(lifecycle_of(&listing).state().await?, "active");
+    assert_eq!(history.len(), 4);
     Ok(())
-}
-
-#[laravel::test(app = create_repeating)]
-async fn the_greeting_repeats_as_configured(app: Application) -> laravel::Result<()> {
-    let _ = &app;
-    assert_eq!(package_template().await?.greet("Ada").await?, "Hello, Ada! Hello, Ada!");
-    Ok(())
-}
-
-#[laravel::test(app = create)]
-async fn the_fake_records_calls(app: Application) -> laravel::Result<()> {
-    let fake = Arc::new(PackageTemplateFake::default());
-    app.swap_as(fake.clone() as Arc<dyn PackageTemplateApi>);
-    fake.assert_nothing_greeted();
-
-    assert_eq!(package_template().await?.greet("Ada").await?, "greeted Ada");
-    fake.assert_greeted("Ada");
-    assert_eq!(fake.greeted(), vec!["Ada".to_owned()]);
-    Ok(())
-}
-
-#[test]
-#[should_panic(expected = "wasn't greeted")]
-fn the_fake_fails_on_a_missing_call() {
-    PackageTemplateFake::default().assert_greeted("Ada");
-}
-
-#[test]
-#[should_panic(expected = "PACKAGE_TEMPLATE_REPEAT")]
-fn an_out_of_range_setting_stops_the_app() {
-    let _ = testing_for_rust_laravel::app::configure(env!("CARGO_MANIFEST_DIR"), PackageTemplateServiceProvider)
-        .with_envs([("PACKAGE_TEMPLATE_REPEAT", "9")])
-        .create();
 }

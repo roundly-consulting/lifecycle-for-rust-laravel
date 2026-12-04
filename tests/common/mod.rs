@@ -1,0 +1,238 @@
+//! Host fixtures: `User`, the README's `Listing` (soft deletes) and an integer-state `Ticket`,
+//! and the test application.
+
+#![allow(dead_code)]
+
+use enums_for_rust_laravel::Helpers;
+use laravel::foundation::ApplicationBuilder;
+use laravel::model::{Changes, Hooks, model};
+use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
+use lifecycle_for_rust_laravel::data::FieldErrors;
+use lifecycle_for_rust_laravel::{
+    Definition, LifecycleBuilder, LifecycleServiceProvider, LifecycleSubject, Lifecycles, StateEnum,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+laravel::db::migrations!(fn fixture_migrations = "tests/migrations");
+
+pub const DIR: &str = env!("CARGO_MANIFEST_DIR");
+
+#[model(morph = "User")]
+pub struct User {
+    pub id: i64,
+    #[default]
+    pub name: String,
+    #[default]
+    pub admin: bool,
+    pub created_at: Option<Timestamp>,
+    pub updated_at: Option<Timestamp>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Helpers)]
+#[serde(rename_all = "snake_case")]
+pub enum ListingStatus {
+    Draft,
+    Active,
+    Closed,
+    Expired,
+    Archived,
+}
+
+impl StateEnum for ListingStatus {}
+
+/// The README's definition, as the PHP twin's fixture declares it.
+pub struct ListingLifecycle;
+
+fn note(payload: &lifecycle_for_rust_laravel::Payload) -> FieldErrors {
+    let mut errors = FieldErrors::new();
+    match payload.get("note") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(note)) if note.chars().count() <= 500 => {}
+        Some(Value::String(_)) => {
+            errors.insert(
+                "note".to_owned(),
+                vec!["The note field must not be greater than 500 characters.".to_owned()],
+            );
+        }
+        Some(_) => {
+            errors.insert("note".to_owned(), vec!["The note field must be a string.".to_owned()]);
+        }
+    }
+    errors
+}
+
+impl Definition for ListingLifecycle {
+    fn define(&self, lifecycle: &mut LifecycleBuilder) {
+        lifecycle
+            .states_of::<ListingStatus>()
+            .initial(ListingStatus::Draft)
+            .terminal([ListingStatus::Archived]);
+        lifecycle
+            .state(ListingStatus::Active)
+            .ttl("30 days")
+            .grace("3 days")
+            .warn_before(["7 days", "1 day"])
+            .expires_via("expire")
+            .quota(5, ["user_id"])
+            .stamps(["published_at"]);
+        lifecycle
+            .transition("publish")
+            .from([ListingStatus::Draft])
+            .to(ListingStatus::Active)
+            .authorize(async |context| {
+                let owner = context.subject.get::<i64>("user_id");
+                context
+                    .actor
+                    .is_some_and(|actor| owner.is_some_and(|owner| actor.id == owner.into()))
+            })
+            .allow_system();
+        lifecycle
+            .transition("close")
+            .from([ListingStatus::Active])
+            .to(ListingStatus::Closed)
+            .payload_fields(["note"])
+            .validate_payload(note);
+        lifecycle
+            .transition("reopen")
+            .from([ListingStatus::Closed])
+            .to(ListingStatus::Active)
+            .max_occurrences(3)
+            .cooldown("1 hour")
+            .requires_reason()
+            .payload_fields(["note"])
+            .validate_payload(note);
+        lifecycle
+            .transition("expire")
+            .from([ListingStatus::Active])
+            .to(ListingStatus::Expired)
+            .system_only();
+        lifecycle
+            .transition("reactivate")
+            .from([ListingStatus::Expired])
+            .to(ListingStatus::Active);
+        lifecycle
+            .transition("archive")
+            .from(["*"])
+            .to(ListingStatus::Archived)
+            .irreversible();
+    }
+}
+
+#[model(hooks, morph = "listing")]
+pub struct Listing {
+    pub id: i64,
+    pub user_id: Option<i64>,
+    #[default]
+    pub title: String,
+    pub status: Option<String>,
+    pub published_at: Option<Timestamp>,
+    pub expires_at: Option<Timestamp>,
+    pub created_at: Option<Timestamp>,
+    pub updated_at: Option<Timestamp>,
+    pub deleted_at: Option<Timestamp>,
+}
+
+impl LifecycleSubject for Listing {
+    const DELETED_AT: Option<&'static str> = Some("deleted_at");
+
+    fn lifecycles(lifecycles: &mut Lifecycles) {
+        lifecycles.attach("status", &ListingLifecycle);
+    }
+}
+
+impl Hooks for Listing {
+    async fn updating(&mut self, changes: &Changes<Self>) -> laravel::Result<()> {
+        self.guard_state_writes(changes).await
+    }
+}
+
+/// Integer states, two lifecycles.
+pub struct TicketPriority;
+
+impl Definition for TicketPriority {
+    fn define(&self, lifecycle: &mut LifecycleBuilder) {
+        lifecycle.states([1_i64, 2, 3]).initial(1_i64).terminal([3_i64]);
+        lifecycle.state(1_i64).label("Low");
+        lifecycle.state(2_i64).label("High");
+        lifecycle.state(3_i64).label("Done");
+        lifecycle.transition("raise").from([1_i64]).to(2_i64).reversible();
+        lifecycle.transition("finish").from(["*"]).to(3_i64);
+    }
+}
+
+pub struct TicketStage;
+
+impl Definition for TicketStage {
+    fn define(&self, lifecycle: &mut LifecycleBuilder) {
+        lifecycle
+            .states(["new", "open", "closed"])
+            .initial("new")
+            .terminal(["closed"]);
+        lifecycle
+            .transition("open")
+            .from(["new"])
+            .to("open")
+            .reversible()
+            .allow_system();
+        lifecycle
+            .transition("close")
+            .from(["open"])
+            .to("closed")
+            .allow_system()
+            .payload_fields(["note"]);
+    }
+}
+
+#[model(morph = "ticket")]
+pub struct Ticket {
+    pub id: i64,
+    pub priority: Option<i64>,
+    pub stage: Option<String>,
+    pub created_at: Option<Timestamp>,
+    pub updated_at: Option<Timestamp>,
+}
+
+impl LifecycleSubject for Ticket {
+    fn lifecycles(lifecycles: &mut Lifecycles) {
+        lifecycles
+            .attach("priority", &TicketPriority)
+            .attach("stage", &TicketStage);
+    }
+}
+
+pub fn provider() -> LifecycleServiceProvider {
+    LifecycleServiceProvider::new().subject::<Listing>().subject::<Ticket>()
+}
+
+pub fn configure() -> ApplicationBuilder {
+    configure_with(provider())
+}
+
+/// The test application with another provider setup.
+pub fn configure_with(provider: LifecycleServiceProvider) -> ApplicationBuilder {
+    testing_for_rust_laravel::app::configure(DIR, provider)
+        .with_envs([
+            (
+                "DB_CONNECTION",
+                std::env::var("DB_CONNECTION").unwrap_or_else(|_| "sqlite".to_owned()),
+            ),
+            (
+                "DATABASE_URL",
+                std::env::var("DATABASE_URL").unwrap_or_else(|_| "sqlite::memory:".to_owned()),
+            ),
+            ("LIFECYCLE_DISPLAY_TIMEZONE", "Europe/Bratislava".to_owned()),
+        ])
+        .with_migrations(fixture_migrations())
+        .refresh_database()
+}
+
+pub fn create() -> Application {
+    configure().create()
+}
+
+/// 2026-10-02 08:00:00 UTC, the contract scenario's clock.
+pub fn contract_now() -> Timestamp {
+    "2026-10-02T08:00:00Z".parse().unwrap_or_default()
+}

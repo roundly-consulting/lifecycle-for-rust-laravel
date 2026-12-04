@@ -1,16 +1,106 @@
+//! The package's API: thin methods that run an action each.
+
+use laravel::time::Timestamp;
 use package_toolkit_for_rust_laravel::async_trait;
+use package_toolkit_for_rust_laravel::reference::ModelRef;
 
-use crate::actions::Greet;
-use crate::{PackageTemplateApi, PackageTemplateConfig};
+use crate::actions::{
+    AdoptLifecycle, AdoptModelLifecycles, ApplyTransition, CancelScheduledTransition, ChangeExpiry, CheckRollback,
+    CheckTransition, Freeze, ListAvailableTransitions, Prune, RetrySchedule, Rollback, RunDueSchedules,
+    ScheduleTransition, SendExpiryWarnings, Unfreeze,
+};
+use crate::contract::LifecycleApi;
+use crate::data::{
+    AdoptAllRequest, AdoptionReport, AvailableTransition, AvailableTransitionsQuery, CancelScheduleRequest, Decision,
+    ExpiryChangeRequest, FreezeRequest, PruneOptions, PruneResult, RollbackRequest, RollbackResult, ScheduleRequest,
+    ScheduledTransition, SweepOptions, SweepResult, TransitionAttempt, TransitionRequest, TransitionResult,
+    UnfreezeRequest,
+};
+use crate::error::LifecycleError;
 
-/// The package's API: thin methods that run an action each.
+/// The package's API, bound as `dyn LifecycleApi` by the provider.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct PackageTemplateManager;
+pub struct LifecycleManager;
 
 #[async_trait]
-impl PackageTemplateApi for PackageTemplateManager {
-    async fn greet(&self, name: &str) -> laravel::Result<String> {
-        let config = laravel::config().section::<PackageTemplateConfig>().clone();
-        Ok(Greet::new(config).execute(name))
+impl LifecycleApi for LifecycleManager {
+    async fn apply(&self, request: TransitionRequest) -> Result<TransitionResult, LifecycleError> {
+        Box::pin(ApplyTransition::new().execute(request)).await
+    }
+
+    async fn attempt(&self, request: TransitionRequest) -> Result<TransitionAttempt, LifecycleError> {
+        match Box::pin(ApplyTransition::new().execute(request)).await {
+            Ok(result) => Ok(TransitionAttempt {
+                succeeded: true,
+                result: Some(result),
+                decision: Decision::allow(),
+            }),
+            Err(LifecycleError::TransitionDenied(decision)) => Ok(TransitionAttempt {
+                succeeded: false,
+                result: None,
+                decision: *decision,
+            }),
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn check(&self, request: TransitionRequest) -> Result<Decision, LifecycleError> {
+        CheckTransition::new().execute(request).await
+    }
+
+    async fn available(&self, query: AvailableTransitionsQuery) -> Result<Vec<AvailableTransition>, LifecycleError> {
+        ListAvailableTransitions::new().execute(query).await
+    }
+
+    async fn rollback(&self, request: RollbackRequest) -> Result<RollbackResult, LifecycleError> {
+        Rollback::new().execute(request).await
+    }
+
+    async fn check_rollback(&self, request: RollbackRequest) -> Result<Decision, LifecycleError> {
+        CheckRollback::new().execute(request).await
+    }
+
+    async fn prune(&self, options: PruneOptions) -> Result<PruneResult, LifecycleError> {
+        Prune::new().execute(options).await
+    }
+
+    async fn freeze(&self, request: FreezeRequest) -> Result<bool, LifecycleError> {
+        Freeze::new().execute(request).await
+    }
+
+    async fn unfreeze(&self, request: UnfreezeRequest) -> Result<bool, LifecycleError> {
+        Unfreeze::new().execute(request).await
+    }
+
+    async fn schedule(&self, request: ScheduleRequest) -> Result<ScheduledTransition, LifecycleError> {
+        ScheduleTransition::new().execute(request).await
+    }
+
+    async fn cancel_scheduled(&self, request: CancelScheduleRequest) -> Result<bool, LifecycleError> {
+        CancelScheduledTransition::new().execute(request).await
+    }
+
+    async fn change_expiry(&self, request: ExpiryChangeRequest) -> Result<Option<Timestamp>, LifecycleError> {
+        ChangeExpiry::new().execute(request).await
+    }
+
+    async fn run_due_schedules(&self, options: SweepOptions) -> Result<SweepResult, LifecycleError> {
+        Box::pin(RunDueSchedules::new().execute(options)).await
+    }
+
+    async fn send_expiry_warnings(&self, options: SweepOptions) -> Result<u64, LifecycleError> {
+        SendExpiryWarnings::new().execute(options).await
+    }
+
+    async fn retry_schedule(&self, schedule_id: i64) -> Result<bool, LifecycleError> {
+        RetrySchedule::new().execute(schedule_id).await
+    }
+
+    async fn adopt(&self, subject: ModelRef, lifecycle: Option<String>) -> Result<bool, LifecycleError> {
+        AdoptLifecycle::new().execute(&subject, lifecycle.as_deref()).await
+    }
+
+    async fn adopt_all(&self, request: AdoptAllRequest) -> Result<AdoptionReport, LifecycleError> {
+        AdoptModelLifecycles::new().execute(request).await
     }
 }

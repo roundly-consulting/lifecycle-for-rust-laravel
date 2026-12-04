@@ -1,39 +1,60 @@
-//! Package Template for Laravel Rust.
+//! # Lifecycle for Laravel Rust
 //!
-//! The public API comes in three layers that run the same code:
-//!
-//! - [`package_template()`]: the facade stand-in, resolving the [`PackageTemplateApi`] contract
-//!   from the container (a test can swap in [`PackageTemplateFake`]);
-//! - [`PackageTemplateManager`]: the contract's implementation, for dependency injection;
-//! - [`actions`]: the use cases themselves.
-//!
-//! Register [`PackageTemplateServiceProvider`] in your application:
+//! State machines for your models: declared states and transitions, guards, actors, reasons and
+//! payloads, an append-only history, expiries with grace and warnings, scheduled transitions,
+//! quotas, freezes, rate limits and rollback. The Rust twin of `lifecycle-for-laravel`: same
+//! tables, same denial codes and messages, same wire shapes.
 //!
 //! ```ignore
-//! Application::configure().with_providers(|providers| {
-//!     providers.add(package_template_for_rust_laravel::PackageTemplateServiceProvider);
-//! });
+//! use lifecycle_for_rust_laravel::{LifecycleServiceProvider, lifecycle_of};
+//!
+//! providers.add(LifecycleServiceProvider::new().subject::<Listing>());
+//!
+//! lifecycle_of(&listing).by(&user).apply("publish").await?;
 //! ```
 
-use laravel::container::Inject;
-
 pub mod actions;
-mod config;
+/// The `lifecycle:*` console commands.
+pub mod commands;
+pub mod config;
+pub mod context;
 mod contract;
+pub mod data;
+pub mod definition;
+mod engine;
+pub mod enums;
+pub mod error;
+pub mod events;
 mod fake;
+mod handle;
+mod helper;
+pub mod jobs;
 mod manager;
+pub mod models;
 mod provider;
+pub mod resources;
+pub mod subject;
+pub mod time;
 
-pub use config::PackageTemplateConfig;
-pub use contract::PackageTemplateApi;
-pub use fake::PackageTemplateFake;
-pub use manager::PackageTemplateManager;
-pub use provider::PackageTemplateServiceProvider;
+pub use config::LifecycleConfig;
+pub use contract::LifecycleApi;
+pub use data::{
+    AdoptAllRequest, AdoptionReport, AvailableTransition, AvailableTransitionsQuery, CancelScheduleRequest, Decision,
+    Denial, ExpiryChangeRequest, FreezeRequest, Payload, PruneOptions, PruneResult, RollbackRequest, RollbackResult,
+    ScheduleRequest, ScheduledTransition, SweepOptions, SweepResult, TransitionAttempt, TransitionRecord,
+    TransitionRequest, TransitionResult, UnfreezeRequest,
+};
+pub use definition::{Definition, LifecycleBuilder, StateEnum};
+pub use enums::{DenialCode, TransitionKind};
+pub use error::LifecycleError;
+pub use fake::{LifecycleFake, RecordedCall};
+pub use handle::{LifecycleHandle, lifecycle_of};
+pub use helper::{due_schedules, failed_schedules, lifecycle};
+pub use manager::LifecycleManager;
+pub use provider::LifecycleServiceProvider;
+pub use resources::{LifecycleResource, TransitionRecordResource};
+pub use subject::{LifecycleSubject, Lifecycles, RestoresSubjectContext, allow_direct_writes};
+pub use time::Interval;
 
-/// The translation namespace: `package-template::messages.greeting`.
-pub const NAMESPACE: &str = "package-template";
-
-/// The package's API, as registered in the container: the manager, or a fake in tests.
-pub async fn package_template() -> laravel::Result<Inject<dyn PackageTemplateApi>> {
-    laravel::resolve::<dyn PackageTemplateApi>().await
-}
+/// The translation namespace.
+pub const NAMESPACE: &str = "lifecycle";

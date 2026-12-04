@@ -1,0 +1,20 @@
+digraph "ListingLifecycle" {
+    rankdir=LR;
+    node [shape=box, style=rounded];
+    __start [shape=point];
+    __start -> "draft";
+    "draft" [label="Draft"];
+    "active" [label="Active"];
+    "closed" [label="Closed"];
+    "expired" [label="Expired"];
+    "archived" [label="Archived", peripheries=2];
+    "draft" -> "active" [label="publish"];
+    "active" -> "closed" [label="close"];
+    "closed" -> "active" [label="reopen"];
+    "active" -> "expired" [label="expire", style=dashed];
+    "expired" -> "active" [label="reactivate"];
+    "draft" -> "archived" [label="archive"];
+    "active" -> "archived" [label="archive"];
+    "closed" -> "archived" [label="archive"];
+    "expired" -> "archived" [label="archive"];
+}
