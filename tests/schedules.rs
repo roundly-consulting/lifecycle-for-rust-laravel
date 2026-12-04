@@ -335,3 +335,27 @@ async fn the_sweep_pauses_trashed_subjects_and_resumes_restored_ones(app: Applic
     assert_eq!(lifecycle_of(&listing).state().await?, "expired");
     Ok(())
 }
+
+#[laravel::test(app = common::create)]
+async fn a_schedule_of_an_unregistered_subject_type_ends_as_subject_missing(app: Application) -> laravel::Result<()> {
+    app.travel_to(common::contract_now());
+    let user = create!(User { name: "Ada" }).await?;
+    let listing = create!(Listing {
+        user_id: Some(user.id),
+        status: None
+    })
+    .await?;
+    lifecycle_of(&listing).by(&user).apply("publish").await?;
+    laravel::db::table("lifecycle_schedules")
+        .update(laravel::db::Values::new().set("subject_type", "ghost"))
+        .await?;
+    app.travel(40 * 24.hours());
+    let result = lifecycle().await?.sweep(None, None).await?;
+    assert_eq!((result.cancelled, result.errored), (1, 0), "{result:?}");
+    app.assert_database_has(
+        "lifecycle_schedules",
+        json!({ "subject_type": "ghost", "status": "cancelled", "outcome": "subject_missing" }),
+    )
+    .await;
+    Ok(())
+}

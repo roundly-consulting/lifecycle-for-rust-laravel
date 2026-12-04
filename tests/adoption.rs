@@ -110,12 +110,16 @@ struct Tenants {
     entered: AtomicUsize,
     left: AtomicUsize,
     gone: bool,
+    broken: bool,
 }
 
 #[async_trait]
 impl RestoresSubjectContext for Tenants {
     async fn enter(&self, subject: &Subject) -> Result<(), LifecycleError> {
         self.entered.fetch_add(1, Ordering::SeqCst);
+        if self.broken {
+            return Err(LifecycleError::InvalidUsage("The tenant lookup failed.".to_owned()));
+        }
         if self.gone {
             return Err(LifecycleError::SubjectContextUnavailable(format!(
                 "{:?}",
@@ -179,5 +183,37 @@ async fn a_missing_tenant_puts_the_schedule_off(app: Application) -> laravel::Re
     let report = lifecycle().await?.adopt_all(AdoptAllRequest::new("listing")).await?;
     assert_eq!(report.adopted, 0);
     assert!(report.skipped.contains(&ModelRef::new("listing", raw)));
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn retrying_reports_a_failing_tenant_hook_and_skips_a_missing_tenant(app: Application) -> laravel::Result<()> {
+    let user = create!(User { name: "Ada" }).await?;
+    let listing = create!(Listing {
+        user_id: Some(user.id),
+        status: None
+    })
+    .await?;
+    lifecycle_of(&listing).by(&user).apply("publish").await?;
+    let id: i64 = db::table("lifecycle_schedules").value("id").await?.unwrap_or_default();
+    db::table("lifecycle_schedules")
+        .filter(db::col("id").eq(id))
+        .update(
+            db::Values::new()
+                .set("status", "failed")
+                .set("pending_slot", Option::<String>::None),
+        )
+        .await?;
+    app.swap_as(Arc::new(Tenants {
+        broken: true,
+        ..Tenants::default()
+    }) as Arc<dyn RestoresSubjectContext>);
+    let error = lifecycle().await?.retry_schedule(id).await.unwrap_err();
+    assert!(matches!(error, LifecycleError::InvalidUsage(_)), "{error:?}");
+    app.swap_as(Arc::new(Tenants {
+        gone: true,
+        ..Tenants::default()
+    }) as Arc<dyn RestoresSubjectContext>);
+    assert!(!lifecycle().await?.retry_schedule(id).await?);
     Ok(())
 }

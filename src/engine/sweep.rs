@@ -49,7 +49,10 @@ async fn find(id: i64) -> Result<Option<LifecycleSchedule>, LifecycleError> {
 }
 
 async fn target_of(schedule: &LifecycleSchedule) -> Result<Option<(Target, subject::RawRow)>, LifecycleError> {
-    let entry: Arc<SubjectEntry> = subject::subjects().await?.get(&schedule.subject_type)?;
+    // An unregistered stored type resolves to "subject missing" (D-a; PHP: an unresolvable morph).
+    let Ok(entry): Result<Arc<SubjectEntry>, _> = subject::subjects().await?.get(&schedule.subject_type) else {
+        return Ok(None);
+    };
     let target = Target::in_entry(entry, schedule.subject_id, Some(&schedule.lifecycle))?;
     let row = subject::read(&target.entry, target.id, false).await?;
     Ok(row.map(|row| (target, row)))
@@ -550,8 +553,10 @@ pub(crate) async fn retry(id: i64) -> Result<bool, LifecycleError> {
     };
     let context = super::subject_context().await;
     let subject = target.subject(&row);
-    if context.enter(&subject).await.is_err() {
-        return Ok(false);
+    match context.enter(&subject).await {
+        Ok(()) => {}
+        Err(LifecycleError::SubjectContextUnavailable(_)) => return Ok(false),
+        Err(error) => return Err(error),
     }
     let result = transaction(async || {
         let mut row = target.locked(false).await?;
