@@ -99,10 +99,12 @@ async fn try_run(id: i64, now: Timestamp) -> Result<ScheduleRun, LifecycleError>
     }
     let context = super::subject_context().await;
     let subject = target.subject(&row);
-    context.enter(&subject).await?;
-    let result = Box::pin(transaction(async || run(&target, id, now).await)).await;
-    context.leave(&subject).await;
-    result
+    Box::pin(subject::within(
+        context.as_ref(),
+        &subject,
+        transaction(async || run(&target, id, now).await),
+    ))
+    .await
 }
 
 // One linear pass over the PHP twin's RunScheduledTransitionAction steps; splitting it hides the order.
@@ -513,8 +515,7 @@ async fn warn(schedule: &LifecycleSchedule) -> Result<u64, LifecycleError> {
     };
     let context = super::subject_context().await;
     let subject = target.subject(&row);
-    context.enter(&subject).await?;
-    let result = transaction(async || {
+    let warned = transaction(async || {
         let affected = LifecycleSchedule::query()
             .filter(LifecycleSchedule::id.eq(schedule.id))
             .filter(LifecycleSchedule::warnings_sent.eq(schedule.warnings_sent))
@@ -537,10 +538,8 @@ async fn warn(schedule: &LifecycleSchedule) -> Result<u64, LifecycleError> {
             .await?;
         }
         Ok(u64::from(affected == 1))
-    })
-    .await;
-    context.leave(&subject).await;
-    result
+    });
+    Box::pin(subject::within(context.as_ref(), &subject, warned)).await
 }
 
 /// Reopens a failed schedule (`false` when it can't run any more).
@@ -553,12 +552,7 @@ pub(crate) async fn retry(id: i64) -> Result<bool, LifecycleError> {
     };
     let context = super::subject_context().await;
     let subject = target.subject(&row);
-    match context.enter(&subject).await {
-        Ok(()) => {}
-        Err(LifecycleError::SubjectContextUnavailable(_)) => return Ok(false),
-        Err(error) => return Err(error),
-    }
-    let result = transaction(async || {
+    let reopened = transaction(async || {
         let mut row = target.locked(false).await?;
         let Some(mut schedule) = LifecycleSchedule::query()
             .filter(LifecycleSchedule::id.eq(id))
@@ -587,8 +581,9 @@ pub(crate) async fn retry(id: i64) -> Result<bool, LifecycleError> {
         })
         .await?;
         Ok(true)
-    })
-    .await;
-    context.leave(&subject).await;
-    result
+    });
+    match Box::pin(subject::within(context.as_ref(), &subject, reopened)).await {
+        Err(LifecycleError::SubjectContextUnavailable(_)) => Ok(false),
+        outcome => outcome,
+    }
 }

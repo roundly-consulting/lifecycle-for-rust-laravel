@@ -13,7 +13,9 @@ use laravel::testing::prelude::*;
 use lifecycle_for_rust_laravel::context::Subject;
 use lifecycle_for_rust_laravel::data::{AdoptAllRequest, SweepOptions};
 use lifecycle_for_rust_laravel::jobs::RunScheduledTransitionJob;
-use lifecycle_for_rust_laravel::{LifecycleError, RestoresSubjectContext, TransitionKind, lifecycle, lifecycle_of};
+use lifecycle_for_rust_laravel::{
+    LifecycleError, RestoresSubjectContext, SubjectWork, TransitionKind, lifecycle, lifecycle_of,
+};
 use package_toolkit_for_rust_laravel::async_trait;
 use package_toolkit_for_rust_laravel::reference::ModelRef;
 use serde_json::json;
@@ -215,5 +217,38 @@ async fn retrying_reports_a_failing_tenant_hook_and_skips_a_missing_tenant(app: 
         ..Tenants::default()
     }) as Arc<dyn RestoresSubjectContext>);
     assert!(!lifecycle().await?.retry_schedule(id).await?);
+    Ok(())
+}
+
+/// A hook that scopes the work itself (overriding `within`) but forgets to run it.
+struct Forgetful;
+
+#[async_trait]
+impl RestoresSubjectContext for Forgetful {
+    async fn enter(&self, _subject: &Subject) -> Result<(), LifecycleError> {
+        Ok(())
+    }
+
+    async fn within(&self, _subject: &Subject, work: SubjectWork<'_>) -> Result<(), LifecycleError> {
+        drop(work);
+        Ok(())
+    }
+}
+
+#[laravel::test(app = common::create)]
+async fn a_hook_that_skips_the_work_is_a_usage_error(app: Application) -> laravel::Result<()> {
+    app.travel_to(common::contract_now());
+    app.swap_as(Arc::new(Forgetful) as Arc<dyn RestoresSubjectContext>);
+    let user = create!(User { name: "Ada" }).await?;
+    let listing = create!(Listing {
+        user_id: Some(user.id),
+        status: None
+    })
+    .await?;
+    lifecycle_of(&listing).by(&user).apply("publish").await?;
+    app.travel(40 * 24.hours());
+    let result = lifecycle().await?.sweep(None, None).await?;
+    assert_eq!(result.executed, 0, "{result:?}");
+    assert_eq!(lifecycle_of(&listing).state().await?, "active");
     Ok(())
 }

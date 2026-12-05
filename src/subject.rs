@@ -649,10 +649,19 @@ pub(crate) fn bind(values: Values, column: &str, value: &Value, kind: Kind) -> V
     values.set(column, typed(value, kind))
 }
 
+/// The work [`RestoresSubjectContext::within`] runs inside a subject's context.
+pub type SubjectWork<'a> = std::pin::Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
+
 /// Runs the package's work on a subject inside its tenant context (the PHP
 /// `RestoresSubjectContext`). With the `teams` feature, a subject teams-for-rust-laravel
 /// registers as team-scoped runs as its own team by default. Bind yours with
 /// `app.instance_as(Arc::new(MyContext) as Arc<dyn RestoresSubjectContext>)`.
+///
+/// The engine calls [`within`](Self::within), which by default is `enter`, the work, then
+/// `leave`. A context that lives in shared request state can't keep concurrent futures apart
+/// that way: override `within` to scope the work instead (the teams bridge runs it under
+/// `teams_for_rust_laravel::run_as`, so the subject's team is the work's own and never seen by
+/// other futures of the request, nor carried by jobs they dispatch).
 #[async_trait]
 pub trait RestoresSubjectContext: Send + Sync {
     /// Enters the subject's context before the package acts on it outside the caller's own
@@ -665,6 +674,42 @@ pub trait RestoresSubjectContext: Send + Sync {
 
     /// Leaves it again, also after a failure.
     async fn leave(&self, _subject: &Subject) {}
+
+    /// Runs `work` inside the subject's context: [`enter`](Self::enter), the work,
+    /// [`leave`](Self::leave). The work must run exactly once on `Ok`.
+    ///
+    /// # Errors
+    ///
+    /// As [`enter`](Self::enter): the work is then not run.
+    async fn within(&self, subject: &Subject, work: SubjectWork<'_>) -> Result<(), LifecycleError> {
+        self.enter(subject).await?;
+        work.await;
+        self.leave(subject).await;
+        Ok(())
+    }
+}
+
+/// Runs `work` on `subject` inside `context` (through [`RestoresSubjectContext::within`]).
+pub(crate) async fn within<T: Send>(
+    context: &dyn RestoresSubjectContext,
+    subject: &Subject,
+    work: impl Future<Output = Result<T, LifecycleError>> + Send,
+) -> Result<T, LifecycleError> {
+    let mut outcome = None;
+    let slot = &mut outcome;
+    context
+        .within(
+            subject,
+            Box::pin(async move {
+                *slot = Some(work.await);
+            }),
+        )
+        .await?;
+    outcome.unwrap_or_else(|| {
+        Err(LifecycleError::usage(
+            "The subject context hook returned without running the work.",
+        ))
+    })
 }
 
 /// No tenant context.

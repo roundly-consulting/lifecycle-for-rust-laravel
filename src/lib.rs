@@ -58,7 +58,7 @@ pub use provider::LifecycleServiceProvider;
 pub use resources::{LifecycleResource, TransitionRecordResource};
 pub use rules::{ValidState, ValidTransition};
 pub use scopes::{LifecycleScopes, lifecycle_scopes};
-pub use subject::{LifecycleSubject, Lifecycles, RestoresSubjectContext, allow_direct_writes};
+pub use subject::{LifecycleSubject, Lifecycles, RestoresSubjectContext, SubjectWork, allow_direct_writes};
 pub use time::Interval;
 
 /// The translation namespace.

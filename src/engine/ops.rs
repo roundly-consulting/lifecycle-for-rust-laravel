@@ -444,18 +444,17 @@ pub(crate) async fn adopt_all(
                 continue;
             };
             let subject = target.subject(&row);
-            match context.enter(&subject).await {
-                Ok(()) => {}
-                Err(LifecycleError::SubjectContextUnavailable(_)) => {
-                    report.skipped.push(target.reference());
-                    continue;
-                }
+            let adopted = Box::pin(subject::within(
+                context.as_ref(),
+                &subject,
+                adopt(&target, schedule_expiry, false),
+            ))
+            .await;
+            match adopted {
+                Ok(true) => report.adopted += 1,
+                Ok(false) => {}
+                Err(LifecycleError::SubjectContextUnavailable(_)) => report.skipped.push(target.reference()),
                 Err(error) => return Err(error),
-            }
-            let adopted = adopt(&target, schedule_expiry, false).await;
-            context.leave(&subject).await;
-            if adopted? {
-                report.adopted += 1;
             }
         }
     }
