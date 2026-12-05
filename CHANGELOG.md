@@ -24,3 +24,6 @@ All notable changes to `lifecycle-for-rust-laravel` are documented in this file.
   `where_frozen`, `where_in_state_for`, `where_expired`, `where_not_expired`,
   `where_expiring_within`, `where_in_grace`) and the validation rules `ValidState` and
   `ValidTransition`.
+- The `teams` feature: with teams-for-rust-laravel, a team-scoped subject is swept, retried and adopted
+  inside its own team's context (the PHP twin's `TeamsSubjectContext`); a subject of a deleted team is put
+  off as `context_missing`.

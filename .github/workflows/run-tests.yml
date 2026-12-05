@@ -6,7 +6,7 @@ on:
 env:
   CARGO_TERM_COLOR: always
   # Cargo features the test run enables. A database crate needs a driver for standalone tests.
-  FEATURES: "sqlite"
+  FEATURES: "sqlite,teams"
 
 jobs:
   test:
@@ -48,6 +48,10 @@ jobs:
       - name: Execute tests
         working-directory: ${{ github.event.repository.name }}
         run: cargo test --workspace --features "$FEATURES"
+
+      - name: Execute tests without the teams bridge
+        working-directory: ${{ github.event.repository.name }}
+        run: cargo test --workspace --features sqlite
 
   coverage:
     name: Coverage (90 % lines)
@@ -114,4 +118,4 @@ jobs:
         with: { workspaces: "${{ github.event.repository.name }}" }
       - working-directory: ${{ github.event.repository.name }}
         env: { DB_CONNECTION: pgsql, DATABASE_URL: "postgres://testing:secret@127.0.0.1:5432/testing" }
-        run: cargo test --workspace --features postgres
+        run: cargo test --workspace --features postgres,teams

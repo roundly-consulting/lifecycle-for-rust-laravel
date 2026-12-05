@@ -650,7 +650,8 @@ pub(crate) fn bind(values: Values, column: &str, value: &Value, kind: Kind) -> V
 }
 
 /// Runs the package's work on a subject inside its tenant context (the PHP
-/// `RestoresSubjectContext`; teams-for-rust-laravel will ship one). Bind yours with
+/// `RestoresSubjectContext`). With the `teams` feature, a subject teams-for-rust-laravel
+/// registers as team-scoped runs as its own team by default. Bind yours with
 /// `app.instance_as(Arc::new(MyContext) as Arc<dyn RestoresSubjectContext>)`.
 #[async_trait]
 pub trait RestoresSubjectContext: Send + Sync {

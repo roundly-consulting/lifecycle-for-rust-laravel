@@ -14,6 +14,7 @@
 //! ```
 
 pub mod actions;
+mod bridges;
 /// The `lifecycle:*` console commands.
 pub mod commands;
 pub mod config;

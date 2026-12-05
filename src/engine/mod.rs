@@ -128,10 +128,14 @@ where
         .map_err(LifecycleError::lift)
 }
 
-/// The tenant context hook of the running application.
+/// The tenant context hook of the running application: the bound one, else the teams bridge
+/// when the `teams` feature is on (PHP's default with teams-for-laravel installed), else none.
 pub(crate) async fn subject_context() -> Arc<dyn subject::RestoresSubjectContext> {
     match laravel::resolve::<dyn subject::RestoresSubjectContext>().await {
         Ok(context) => Arc::from(context),
+        #[cfg(feature = "teams")]
+        Err(_) => Arc::new(crate::bridges::teams::TeamsSubjectContext),
+        #[cfg(not(feature = "teams"))]
         Err(_) => Arc::new(subject::NoSubjectContext),
     }
 }
