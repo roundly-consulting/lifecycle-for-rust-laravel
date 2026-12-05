@@ -7,6 +7,8 @@ env:
   CARGO_TERM_COLOR: always
   # Cargo features the test run enables. A database crate needs a driver for standalone tests.
   FEATURES: "sqlite,teams"
+  # No debug info: two dozen test binaries with it fill the runner's disk (the linker dies with SIGBUS).
+  CARGO_PROFILE_DEV_DEBUG: "0"
 
 jobs:
   test:
@@ -51,7 +53,10 @@ jobs:
 
       - name: Execute tests without the teams bridge
         working-directory: ${{ github.event.repository.name }}
-        run: cargo test --workspace --features sqlite
+        # The first run's test binaries go first: two full sets overflow the runner's disk.
+        run: |
+          cargo clean -p lifecycle-for-rust-laravel
+          cargo test --workspace --features sqlite
 
   coverage:
     name: Coverage (90 % lines)
