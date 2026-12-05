@@ -78,8 +78,22 @@ impl ScopedToTeam for Board {
     const TEAM: laravel::model::Column<Self, Option<TeamId>> = Board::team_id;
 }
 
+/// SQLite gives every test its own in-memory database; PostgreSQL and MySQL keep migrated copies
+/// per database name, so the schema with the teams tables gets its own name.
+fn database() -> String {
+    let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| "sqlite::memory:".to_owned());
+    if url.starts_with("sqlite") {
+        return url;
+    }
+    let (base, query) = url
+        .split_once('?')
+        .map_or((url.as_str(), None), |(base, query)| (base, Some(query)));
+    query.map_or_else(|| format!("{base}_teams"), |query| format!("{base}_teams?{query}"))
+}
+
 fn create_app() -> Application {
     common::configure_with(common::provider().subject::<Board>())
+        .with_envs([("DATABASE_URL", database())])
         .with_providers(|providers| {
             providers.add(TeamsServiceProvider::new().scoped::<Board>());
         })
