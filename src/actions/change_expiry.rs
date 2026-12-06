@@ -23,7 +23,8 @@ impl ChangeExpiry {
     ///
     /// A [`LifecycleError`] when the subject or lifecycle is unknown, a check denies it or the
     /// database fails.
-    pub async fn execute(&self, request: ExpiryChangeRequest) -> Result<Option<Timestamp>, LifecycleError> {
+    pub async fn execute(&self, mut request: ExpiryChangeRequest) -> Result<Option<Timestamp>, LifecycleError> {
+        request.actor = crate::actor::resolve(request.actor.take(), false);
         ops::change_expiry(&request).await
     }
 }

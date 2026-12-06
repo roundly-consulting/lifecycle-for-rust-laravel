@@ -13,17 +13,18 @@ use crate::error::LifecycleError;
 ///
 /// # Errors
 ///
-/// When the provider is not registered.
+/// Outside a running application (never a panic), or when the provider is not registered.
 pub async fn lifecycle() -> Result<Inject<dyn LifecycleApi>, LifecycleError> {
-    Ok(laravel::resolve::<dyn LifecycleApi>().await?)
+    Ok(package_toolkit_for_rust_laravel::app::resolve::<dyn LifecycleApi>().await?)
 }
 
 /// Pending schedules due by `now`, oldest first (read-only; the sweep runs them).
 ///
 /// # Errors
 ///
-/// For database failures.
+/// Outside a running application (never a panic), or for database failures.
 pub async fn due_schedules(now: Timestamp, limit: u64) -> Result<Vec<ScheduledTransition>, LifecycleError> {
+    package_toolkit_for_rust_laravel::app::ensure_running("due_schedules()")?;
     ops::due(crate::time::second(now), limit).await
 }
 
@@ -32,7 +33,8 @@ pub async fn due_schedules(now: Timestamp, limit: u64) -> Result<Vec<ScheduledTr
 ///
 /// # Errors
 ///
-/// For database failures.
+/// Outside a running application (never a panic), or for database failures.
 pub async fn failed_schedules(limit: u64) -> Result<Vec<ScheduledTransition>, LifecycleError> {
+    package_toolkit_for_rust_laravel::app::ensure_running("failed_schedules()")?;
     ops::failed(limit).await
 }

@@ -27,11 +27,21 @@ tables and wire formats.
 
 ## Installation
 
-Requires Rust 1.99 and Laravel Rust 0.2. Enable your database driver (`sqlite`, `postgres` or
-`mysql`):
+Requires Rust 1.99 and Laravel Rust 0.2.
 
 ```bash
-cargo add lifecycle-for-rust-laravel --features postgres
+cargo add lifecycle-for-rust-laravel
+cargo add enums-for-rust-laravel             # enum states: #[derive(Helpers)]
+```
+
+Your app's own `laravel-rust` driver feature (`database-postgres`, `database-mysql` or
+`database-sqlite`) completes the build; the crate's driver features are for its standalone builds,
+tests and docs.rs only. For multi-tenant subjects on teams, switch on the `teams` feature in
+`Cargo.toml`:
+
+```toml
+[dependencies]
+lifecycle-for-rust-laravel = { version = "0.1", features = ["teams"] }
 ```
 
 ## Usage

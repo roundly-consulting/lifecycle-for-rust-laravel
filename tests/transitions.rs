@@ -471,3 +471,15 @@ async fn a_model_without_the_write_guard_still_refuses_direct_writes(app: Applic
     );
     Ok(())
 }
+
+#[laravel::test(app = common::create)]
+async fn an_actor_named_by_its_canonical_digits_is_recorded(app: Application) -> laravel::Result<()> {
+    let _ = &app;
+    let (user, listing) = setup().await?;
+    // The owner, named by the string "5": the authorize rule sees them and history records them.
+    let owner = ModelRef::new("User", user.id.to_string());
+    lifecycle_of(&listing).by_ref(owner).apply("publish").await?;
+    let history = lifecycle_of(&listing).history(1).await?;
+    assert_eq!(history[0].actor, Some(ModelRef::new("User", user.id)));
+    Ok(())
+}

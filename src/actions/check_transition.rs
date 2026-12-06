@@ -21,7 +21,8 @@ impl CheckTransition {
     ///
     /// A [`LifecycleError`] when the subject or lifecycle is unknown, a check denies it or the
     /// database fails.
-    pub async fn execute(&self, request: TransitionRequest) -> Result<Decision, LifecycleError> {
+    pub async fn execute(&self, mut request: TransitionRequest) -> Result<Decision, LifecycleError> {
+        request.actor = crate::actor::resolve(request.actor.take(), request.system);
         executor::check(&request).await
     }
 }

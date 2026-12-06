@@ -14,6 +14,7 @@
 //! ```
 
 pub mod actions;
+mod actor;
 mod bridges;
 /// The `lifecycle:*` console commands.
 pub mod commands;
@@ -39,6 +40,7 @@ mod scopes;
 pub mod subject;
 pub mod time;
 
+pub use actor::ActorFromAuth;
 pub use config::LifecycleConfig;
 pub use contract::LifecycleApi;
 pub use data::{
@@ -60,6 +62,11 @@ pub use rules::{ValidState, ValidTransition};
 pub use scopes::{LifecycleScopes, lifecycle_scopes};
 pub use subject::{LifecycleSubject, Lifecycles, RestoresSubjectContext, SubjectWork, allow_direct_writes};
 pub use time::Interval;
+
+// Hosts pass subjects and actors (`ModelRef`) and implement the contracts such as
+// `RestoresSubjectContext` (`async_trait`) without adding the toolkit themselves.
+pub use package_toolkit_for_rust_laravel::async_trait;
+pub use package_toolkit_for_rust_laravel::reference::{ModelRef, RefKey};
 
 /// The translation namespace.
 pub const NAMESPACE: &str = "lifecycle";

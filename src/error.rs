@@ -173,6 +173,33 @@ impl LifecycleError {
         }
     }
 
+    /// A denied transition or rollback as a 422 for the host's controller (the PHP
+    /// `toValidationException()`): every denial message under `field` (`"transition"` or
+    /// `"rollback"` by default), and an invalid payload's field errors under their own keys.
+    /// `None` for any other error.
+    #[must_use]
+    pub fn to_validation_error(&self, field: Option<&str>) -> Option<laravel::validation::ValidationError> {
+        let (decision, default) = match self {
+            Self::TransitionDenied(decision) => (decision, "transition"),
+            Self::RollbackDenied(decision) => (decision, "rollback"),
+            _ => return None,
+        };
+        let field = field.unwrap_or(default);
+        let mut input = laravel::validation::InvalidInput::new();
+        for denial in &decision.denials {
+            if denial.errors.is_empty() {
+                input.add(field, denial.message.clone());
+                continue;
+            }
+            for (key, messages) in &denial.errors {
+                for message in messages {
+                    input.add(key.clone(), message.clone());
+                }
+            }
+        }
+        Some(laravel::validation::ValidationError::Invalid(input))
+    }
+
     /// The error as it is, when a framework error wraps one.
     #[must_use]
     pub fn lift(error: laravel::Error) -> Self {

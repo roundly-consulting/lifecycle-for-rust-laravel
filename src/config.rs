@@ -30,6 +30,12 @@ pub struct LifecycleConfig {
     #[env("LIFECYCLE_ACTOR_KEY_TYPE", default = "bigint")]
     pub actor_key_type: String,
 
+    /// Without an explicit actor, act as the request's authenticated user
+    /// (`LIFECYCLE_ACTOR_FROM_AUTH`); needs the [`ActorFromAuth`](crate::ActorFromAuth) middleware
+    /// on the route.
+    #[env("LIFECYCLE_ACTOR_FROM_AUTH", default = true)]
+    pub actor_from_auth: bool,
+
     /// Refuse direct writes to a lifecycle attribute (`LIFECYCLE_STRICT_WRITES`).
     #[env("LIFECYCLE_STRICT_WRITES", default = true)]
     pub strict_writes: bool,

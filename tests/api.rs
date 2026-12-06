@@ -225,3 +225,107 @@ async fn validate_without_subjects_says_so() {
     app.command("lifecycle:validate").await.assert_successful();
     app.command("lifecycle:validate --strict").await.assert_exit_code(1);
 }
+
+#[laravel::test(app = common::create)]
+async fn a_subject_key_is_read_only_in_its_canonical_form(app: Application) -> laravel::Result<()> {
+    let _ = &app;
+    let user = create!(User { name: "Ada" }).await?;
+    let listing = create!(Listing {
+        user_id: Some(user.id),
+        status: None
+    })
+    .await?;
+    // "5" names the row 5, as the integer does.
+    let text = ModelRef::new("listing", listing.id.to_string());
+    let result = lifecycle()
+        .await?
+        .apply(TransitionRequest::to_state(text, "active").as_system())
+        .await?;
+    assert_eq!(result.to, "active");
+    // "05", "+5" and " 5" would let one row answer to many keys: refused.
+    for alias in [
+        format!("0{}", listing.id),
+        format!("+{}", listing.id),
+        format!(" {}", listing.id),
+    ] {
+        let outcome = lifecycle()
+            .await?
+            .check(TransitionRequest::new(ModelRef::new("listing", alias.clone()), "close").as_system())
+            .await;
+        assert!(outcome.is_err(), "{alias}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn outside_an_application_the_api_is_an_error_not_a_panic() {
+    use lifecycle_for_rust_laravel::data::PruneOptions;
+    use lifecycle_for_rust_laravel::{LifecycleApi, LifecycleManager, due_schedules, failed_schedules};
+
+    let needs_app = |error: &LifecycleError| error.to_string().contains("needs a running Laravel Rust application");
+    let error = lifecycle().await.err().unwrap_or_else(|| panic!("resolved"));
+    assert!(needs_app(&error), "{error}");
+    let error = due_schedules(Timestamp::now(), 10)
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("read"));
+    assert!(needs_app(&error), "{error}");
+    let error = failed_schedules(10).await.err().unwrap_or_else(|| panic!("read"));
+    assert!(needs_app(&error), "{error}");
+    let error = LifecycleManager
+        .prune(PruneOptions::default())
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("pruned"));
+    assert!(needs_app(&error), "{error}");
+    let request = TransitionRequest::new(ModelRef::new("listing", 1), "publish");
+    let error = LifecycleManager
+        .apply(request)
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("applied"));
+    assert!(needs_app(&error), "{error}");
+}
+
+#[laravel::test(app = common::create)]
+async fn a_refusal_becomes_a_422_with_payload_errors_under_their_own_keys(app: Application) -> laravel::Result<()> {
+    use lifecycle_for_rust_laravel::LifecycleError;
+    use lifecycle_for_rust_laravel::data::{Decision, Denial, FieldErrors};
+
+    let _ = &app;
+    let frozen = Denial::code(DenialCode::Frozen, vec![]).with_message("This record is frozen.");
+    let invalid = Denial::code(DenialCode::InvalidPayload, vec![])
+        .errors(FieldErrors::from([("note".to_owned(), vec!["Too long!".to_owned()])]));
+    let refused = LifecycleError::TransitionDenied(Box::new(Decision::deny(vec![frozen.clone(), invalid])));
+    let invalid_input = |error: Option<laravel::validation::ValidationError>| match error {
+        Some(laravel::validation::ValidationError::Invalid(input)) => input
+            .errors()
+            .iter()
+            .map(|(field, messages)| (field.clone(), messages.clone()))
+            .collect::<Vec<_>>(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        invalid_input(refused.to_validation_error(Some("action"))),
+        vec![
+            ("action".to_owned(), vec!["This record is frozen.".to_owned()]),
+            ("note".to_owned(), vec!["Too long!".to_owned()]),
+        ]
+    );
+    let rollback = LifecycleError::RollbackDenied(Box::new(Decision::deny(vec![frozen])));
+    assert_eq!(
+        invalid_input(rollback.to_validation_error(None)),
+        vec![("rollback".to_owned(), vec!["This record is frozen.".to_owned()])]
+    );
+    assert!(
+        LifecycleError::InvalidUsage("x".to_owned())
+            .to_validation_error(None)
+            .is_none()
+    );
+    // Through `?`, it answers 422.
+    let error: laravel::Error = refused
+        .to_validation_error(None)
+        .map_or_else(|| panic!("none"), Into::into);
+    assert_eq!(error.status(), 422);
+    Ok(())
+}

@@ -162,8 +162,5 @@ pub(crate) async fn insert(row: NewRow<'_>) -> Result<LifecycleTransition, Lifec
 
 /// An integer actor key.
 pub(crate) fn actor_key(actor: &ModelRef) -> Option<i64> {
-    match actor.id {
-        package_toolkit_for_rust_laravel::reference::RefKey::Int(id) => Some(id),
-        package_toolkit_for_rust_laravel::reference::RefKey::String(_) => None,
-    }
+    actor.int_key()
 }

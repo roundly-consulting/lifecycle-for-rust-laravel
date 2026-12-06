@@ -21,7 +21,11 @@ impl ListAvailableTransitions {
     ///
     /// A [`LifecycleError`] when the subject or lifecycle is unknown, a check denies it or the
     /// database fails.
-    pub async fn execute(&self, query: AvailableTransitionsQuery) -> Result<Vec<AvailableTransition>, LifecycleError> {
+    pub async fn execute(
+        &self,
+        mut query: AvailableTransitionsQuery,
+    ) -> Result<Vec<AvailableTransition>, LifecycleError> {
+        query.actor = crate::actor::resolve(query.actor.take(), query.system);
         ops::available(&query).await
     }
 }

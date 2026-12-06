@@ -11,7 +11,7 @@ use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use laravel::time::civil::{Date, DateTime, Time};
 use package_toolkit_for_rust_laravel::async_trait;
-use package_toolkit_for_rust_laravel::reference::{ModelRef, RefKey};
+use package_toolkit_for_rust_laravel::reference::ModelRef;
 use serde_json::{Map, Number, Value};
 
 use crate::config::LifecycleConfig;
@@ -279,13 +279,16 @@ impl Subjects {
 
 /// The registry of the running application.
 pub(crate) async fn subjects() -> Result<Arc<Subjects>, LifecycleError> {
-    Ok(Arc::from(laravel::resolve::<Subjects>().await?))
+    Ok(Arc::from(
+        package_toolkit_for_rust_laravel::app::resolve::<Subjects>().await?,
+    ))
 }
 
-/// The entry of a reference, and its integer key.
+/// The entry of a reference, and its integer key: an integer, or its canonical digits ("5", never
+/// "05", "+5" or " 5", so one row answers to one key).
 pub(crate) async fn resolve(reference: &ModelRef) -> Result<(Arc<SubjectEntry>, i64), LifecycleError> {
     let entry = subjects().await?.get(&reference.kind)?;
-    let RefKey::Int(id) = reference.id else {
+    let Some(id) = reference.int_key() else {
         return Err(LifecycleError::usage(format!(
             "Only integer subject keys are supported, [{}] given.",
             reference.id
@@ -672,7 +675,8 @@ pub trait RestoresSubjectContext: Send + Sync {
     /// [`LifecycleError::SubjectContextUnavailable`] when the tenant is gone: the work is skipped.
     async fn enter(&self, subject: &Subject) -> Result<(), LifecycleError>;
 
-    /// Leaves it again, also after a failure.
+    /// Leaves it again after the work, also when the work failed. It doesn't run when
+    /// [`enter`](Self::enter) failed (the work didn't run either).
     async fn leave(&self, _subject: &Subject) {}
 
     /// Runs `work` inside the subject's context: [`enter`](Self::enter), the work,

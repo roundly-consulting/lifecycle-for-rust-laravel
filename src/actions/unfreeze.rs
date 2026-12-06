@@ -21,7 +21,8 @@ impl Unfreeze {
     ///
     /// A [`LifecycleError`] when the subject or lifecycle is unknown, a check denies it or the
     /// database fails.
-    pub async fn execute(&self, request: UnfreezeRequest) -> Result<bool, LifecycleError> {
+    pub async fn execute(&self, mut request: UnfreezeRequest) -> Result<bool, LifecycleError> {
+        request.actor = crate::actor::resolve(request.actor.take(), false);
         ops::unfreeze(&request).await
     }
 }

@@ -27,3 +27,7 @@ All notable changes to `lifecycle-for-rust-laravel` are documented in this file.
 - The `teams` feature: with teams-for-rust-laravel, a team-scoped subject is swept, retried and adopted
   inside its own team's context (the PHP twin's `TeamsSubjectContext`); a subject of a deleted team is put
   off as `context_missing`.
+- The request's authenticated user as the actor of a call without `by()`: the `ActorFromAuth`
+  route middleware and `LIFECYCLE_ACTOR_FROM_AUTH` (the PHP twin's `actor.from_auth`).
+- `LifecycleError::to_validation_error(field)`, the PHP twin's `toValidationException()`.
+- `ModelRef`, `RefKey` and `async_trait` re-exported at the crate root.
