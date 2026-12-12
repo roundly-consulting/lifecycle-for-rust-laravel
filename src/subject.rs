@@ -20,6 +20,7 @@ use crate::data::{Payload, TransitionResult};
 use crate::definition::{CompiledDefinition, Definition, LifecycleBuilder};
 use crate::error::LifecycleError;
 use crate::handle::LifecycleHandle;
+use crate::keys::{self, SubjectKey};
 
 /// A host model with one or more lifecycles (the PHP `LifecycleSubject` + `HasLifecycle`).
 ///
@@ -34,9 +35,9 @@ use crate::handle::LifecycleHandle;
 /// }
 /// ```
 ///
-/// Register it with `LifecycleServiceProvider::new().subject::<Listing>()`. Only integer keys
-/// are supported.
-pub trait LifecycleSubject: Model<Key = i64> + Send + Sync + 'static {
+/// Register it with `LifecycleServiceProvider::new().subject::<Listing>()`. Its key is
+/// [`SubjectKey`]: an integer, or a UUID / ULID with the `uuid-keys` / `ulid-keys` feature.
+pub trait LifecycleSubject: Model<Key = SubjectKey> + Send + Sync + 'static {
     /// Attaches a definition to each lifecycle column, the first one being the default.
     fn lifecycles(lifecycles: &mut Lifecycles);
 
@@ -45,7 +46,10 @@ pub trait LifecycleSubject: Model<Key = i64> + Send + Sync + 'static {
 
     /// The lifecycle `attribute` (the first one when `None`) of this subject.
     fn lifecycle(&self, attribute: Option<&str>) -> LifecycleHandle {
-        let handle = LifecycleHandle::new(ModelRef::new(Self::META.morph, *Self::META.key.get(self)));
+        let handle = LifecycleHandle::new(ModelRef::new(
+            Self::META.morph,
+            keys::subject_ref(Self::META.key.get(self)),
+        ));
         match attribute {
             Some(attribute) => handle.on(attribute),
             None => handle,
@@ -214,14 +218,14 @@ impl SubjectEntry {
 
     /// `type #id`.
     #[must_use]
-    pub fn describe(&self, id: i64) -> String {
+    pub fn describe(&self, id: SubjectKey) -> String {
         format!("{} #{id}", self.morph)
     }
 
     /// A reference.
     #[must_use]
-    pub fn reference(&self, id: i64) -> ModelRef {
-        ModelRef::new(self.morph, id)
+    pub fn reference(&self, id: SubjectKey) -> ModelRef {
+        ModelRef::new(self.morph, keys::subject_ref(&id))
     }
 }
 
@@ -284,13 +288,14 @@ pub(crate) async fn subjects() -> Result<Arc<Subjects>, LifecycleError> {
     ))
 }
 
-/// The entry of a reference, and its integer key: an integer, or its canonical digits ("5", never
-/// "05", "+5" or " 5", so one row answers to one key).
-pub(crate) async fn resolve(reference: &ModelRef) -> Result<(Arc<SubjectEntry>, i64), LifecycleError> {
+/// The entry of a reference, and its key as this build stores it ([`SubjectKey`]), in a canonical
+/// spelling only ("5", never "05", "+5" or " 5", so one row answers to one key).
+pub(crate) async fn resolve(reference: &ModelRef) -> Result<(Arc<SubjectEntry>, SubjectKey), LifecycleError> {
     let entry = subjects().await?.get(&reference.kind)?;
-    let Some(id) = reference.int_key() else {
+    let Some(id) = keys::subject(&reference.id) else {
         return Err(LifecycleError::usage(format!(
-            "Only integer subject keys are supported, [{}] given.",
+            "Only {} subject keys are supported, [{}] given.",
+            keys::described(keys::subject_key_type()),
             reference.id
         )));
     };
@@ -573,7 +578,7 @@ impl RawRow {
 
     /// The row as the context guards see.
     #[must_use]
-    pub fn subject(&self, entry: &SubjectEntry, id: i64) -> Subject {
+    pub fn subject(&self, entry: &SubjectEntry, id: SubjectKey) -> Subject {
         let attributes: Map<String, Value> = self
             .columns
             .iter()
@@ -612,7 +617,7 @@ impl RawRow {
 }
 
 /// Reads (and locks, inside a transaction) a subject's row.
-pub(crate) async fn read(entry: &SubjectEntry, id: i64, lock: bool) -> Result<Option<RawRow>, LifecycleError> {
+pub(crate) async fn read(entry: &SubjectEntry, id: SubjectKey, lock: bool) -> Result<Option<RawRow>, LifecycleError> {
     let query = db::table(entry.table).filter(col(entry.key).eq(id));
     let query = if lock { query.lock_for_update() } else { query };
     Ok(query.first::<RawRow>().await?)

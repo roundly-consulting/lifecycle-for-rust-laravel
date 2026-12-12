@@ -7,13 +7,13 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("lifecycle_transitions", |table| {
             table.id();
-            table.morphs("subject");
+            crate::keys::subject_morphs(table);
             table.string("lifecycle").length(64);
             table.string("kind").length(16);
             table.string("transition").length(64).nullable();
             table.string("from_state").length(64).nullable();
             table.string("to_state").length(64);
-            table.nullable_morphs("actor");
+            crate::keys::actor_morphs(table, "actor");
             // Quoted, as the PHP twin writes it: the schema golden compares the DDL default.
             table.boolean("is_system").default("0");
             table.text("reason").nullable();

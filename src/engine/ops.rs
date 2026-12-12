@@ -24,6 +24,7 @@ use crate::data::{
 use crate::enums::{ExpiryChange, ScheduleKind, ScheduleOutcome, ScheduleStatus};
 use crate::error::LifecycleError;
 use crate::events::{LifecycleFrozen, LifecycleUnfrozen};
+use crate::keys::{ActorKey, SubjectKey};
 use crate::models::{LifecycleSchedule, LifecycleState, LifecycleTransition};
 use crate::subject::{self, SubjectEntry};
 use crate::time;
@@ -111,7 +112,7 @@ pub(crate) async fn unfreeze(request: &UnfreezeRequest) -> Result<bool, Lifecycl
     .await
 }
 
-fn actor_columns(actor: Option<&ModelRef>) -> (Option<String>, Option<i64>) {
+fn actor_columns(actor: Option<&ModelRef>) -> (Option<String>, Option<ActorKey>) {
     actor.map_or((None, None), |actor| (Some(actor.kind.clone()), actor_key(actor)))
 }
 
@@ -248,7 +249,7 @@ pub(crate) async fn change_expiry(request: &ExpiryChangeRequest) -> Result<Optio
 /// Moves the expiry after the attribute holding it changed (`changed` = the written columns).
 pub(crate) async fn sync_expiry_attribute(
     entry: &Arc<SubjectEntry>,
-    id: i64,
+    id: SubjectKey,
     lifecycle: &str,
     changed: &[&str],
 ) -> Result<(), LifecycleError> {
@@ -424,7 +425,7 @@ pub(crate) async fn adopt_all(
     let lifecycle = entry.lifecycle(lifecycle)?.0.to_owned();
     let context = super::subject_context().await;
     let mut report = AdoptionReport::default();
-    let mut after: Option<i64> = None;
+    let mut after: Option<SubjectKey> = None;
     loop {
         let mut query = db::table(entry.table).order_by(col(entry.key)).limit(chunk);
         if let Some(deleted_at) = entry.deleted_at {
@@ -433,7 +434,7 @@ pub(crate) async fn adopt_all(
         if let Some(after) = after {
             query = query.filter(col(entry.key).gt(after));
         }
-        let ids: Vec<i64> = query.pluck(entry.key).await?;
+        let ids: Vec<SubjectKey> = query.pluck(entry.key).await?;
         let Some(last) = ids.last() else {
             break;
         };
@@ -462,7 +463,7 @@ pub(crate) async fn adopt_all(
 }
 
 /// Starts the histories of a new subject.
-pub(crate) async fn initialize(entry: &Arc<SubjectEntry>, id: i64) -> Result<(), LifecycleError> {
+pub(crate) async fn initialize(entry: &Arc<SubjectEntry>, id: SubjectKey) -> Result<(), LifecycleError> {
     transaction(async || {
         for (lifecycle, _) in &entry.lifecycles {
             let target = Target::in_entry(Arc::clone(entry), id, Some(lifecycle))?;
@@ -481,7 +482,11 @@ pub(crate) async fn initialize(entry: &Arc<SubjectEntry>, id: i64) -> Result<(),
 }
 
 /// A subject was deleted: pause its schedules (soft) or purge its rows (forced).
-pub(crate) async fn subject_deleted(entry: &Arc<SubjectEntry>, id: i64, forced: bool) -> Result<(), LifecycleError> {
+pub(crate) async fn subject_deleted(
+    entry: &Arc<SubjectEntry>,
+    id: SubjectKey,
+    forced: bool,
+) -> Result<(), LifecycleError> {
     if !forced {
         return transaction(async || schedules::pause(entry.morph, id).await).await;
     }
@@ -505,7 +510,7 @@ pub(crate) async fn subject_deleted(entry: &Arc<SubjectEntry>, id: i64, forced: 
 }
 
 /// A subject was restored: resume its schedules.
-pub(crate) async fn subject_restored(entry: &Arc<SubjectEntry>, id: i64) -> Result<(), LifecycleError> {
+pub(crate) async fn subject_restored(entry: &Arc<SubjectEntry>, id: SubjectKey) -> Result<(), LifecycleError> {
     transaction(async || schedules::resume(entry.morph, id).await).await
 }
 
@@ -587,7 +592,11 @@ pub(crate) async fn failed(limit: u64) -> Result<Vec<ScheduledTransition>, Lifec
 }
 
 /// Rows a host wrote with the column in a state: adopt, then follow the expiry attribute.
-pub(crate) async fn subject_saved(entry: &Arc<SubjectEntry>, id: i64, changed: &[&str]) -> Result<(), LifecycleError> {
+pub(crate) async fn subject_saved(
+    entry: &Arc<SubjectEntry>,
+    id: SubjectKey,
+    changed: &[&str],
+) -> Result<(), LifecycleError> {
     for (lifecycle, _) in &entry.lifecycles {
         let target = Target::in_entry(Arc::clone(entry), id, Some(lifecycle))?;
         if changed.contains(&lifecycle.as_str()) {

@@ -1,5 +1,14 @@
 //! Applying, checking and refusing transitions.
 
+// Integer subjects and actors: the `uuid-keys` / `ulid-keys` / `uuid-actor-keys` /
+// `ulid-actor-keys` builds run tests/string_keys.rs.
+#![cfg(not(any(
+    feature = "uuid-keys",
+    feature = "ulid-keys",
+    feature = "uuid-actor-keys",
+    feature = "ulid-actor-keys"
+)))]
+
 mod common;
 
 use common::{Listing, Ticket, User};

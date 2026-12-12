@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use laravel::time::Timestamp;
 use package_toolkit_for_rust_laravel::async_trait;
-use package_toolkit_for_rust_laravel::reference::{ModelRef, RefKey};
+use package_toolkit_for_rust_laravel::reference::ModelRef;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
@@ -35,13 +35,12 @@ impl Subject {
             .and_then(|value| serde_json::from_value(value.clone()).ok())
     }
 
-    /// The key, when it is an integer.
+    /// The key, as this build stores it ([`SubjectKey`](crate::SubjectKey)).
     #[must_use]
-    pub fn id(&self) -> Option<i64> {
-        match self.reference.as_ref().map(|reference| &reference.id) {
-            Some(RefKey::Int(id)) => Some(*id),
-            _ => None,
-        }
+    pub fn id(&self) -> Option<crate::SubjectKey> {
+        self.reference
+            .as_ref()
+            .and_then(|reference| crate::keys::subject(&reference.id))
     }
 }
 

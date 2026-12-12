@@ -20,13 +20,14 @@ use crate::config::LifecycleConfig;
 use crate::context::Subject;
 use crate::definition::CompiledDefinition;
 use crate::error::LifecycleError;
+use crate::keys::SubjectKey;
 use crate::subject::{self, RawRow, SubjectEntry};
 
 /// One subject's lifecycle: who, which column, which definition.
 #[derive(Clone)]
 pub(crate) struct Target {
     pub entry: Arc<SubjectEntry>,
-    pub id: i64,
+    pub id: SubjectKey,
     pub lifecycle: String,
     pub definition: Arc<CompiledDefinition>,
 }
@@ -37,7 +38,11 @@ impl Target {
         Self::in_entry(entry, id, lifecycle)
     }
 
-    pub(crate) fn in_entry(entry: Arc<SubjectEntry>, id: i64, lifecycle: Option<&str>) -> Result<Self, LifecycleError> {
+    pub(crate) fn in_entry(
+        entry: Arc<SubjectEntry>,
+        id: SubjectKey,
+        lifecycle: Option<&str>,
+    ) -> Result<Self, LifecycleError> {
         let (attribute, definition) = entry.lifecycle(lifecycle)?;
         let (lifecycle, definition) = (attribute.to_owned(), Arc::clone(definition));
         Ok(Self {

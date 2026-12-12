@@ -22,7 +22,7 @@ impl CheckRollback {
     /// A [`LifecycleError`] when the subject or lifecycle is unknown, a check denies it or the
     /// database fails.
     pub async fn execute(&self, mut request: RollbackRequest) -> Result<Decision, LifecycleError> {
-        request.actor = crate::actor::resolve(request.actor.take(), request.system);
+        request.actor = crate::actor::resolve(request.actor.take(), request.system)?;
         rollback::check(&request).await
     }
 }

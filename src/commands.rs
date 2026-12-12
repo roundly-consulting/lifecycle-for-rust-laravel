@@ -179,7 +179,7 @@ pub async fn show(
     /// The subject type (its morph name).
     subject: String,
     /// The subject key.
-    id: i64,
+    id: String,
     /// The lifecycle attribute (default: the first).
     #[arg(long)]
     lifecycle: Option<String>,
@@ -188,6 +188,13 @@ pub async fn show(
     history: u64,
     console: &mut Console,
 ) -> laravel::Result<u8> {
+    let Some(id) = crate::keys::subject(&crate::RefKey::String(id.clone())) else {
+        console.error(format!(
+            "Only {} subject keys are supported, [{id}] given.",
+            crate::keys::described(crate::keys::subject_key_type())
+        ));
+        return Ok(1);
+    };
     match describe(&subject, id, lifecycle, history, console).await {
         Ok(code) => Ok(code),
         Err(error) => {
@@ -199,7 +206,7 @@ pub async fn show(
 
 async fn describe(
     morph: &str,
-    id: i64,
+    id: crate::keys::SubjectKey,
     lifecycle: Option<String>,
     history: u64,
     console: &mut Console,
@@ -209,7 +216,7 @@ async fn describe(
         console.error(format!("No [{morph}] with key [{id}]."));
         return Ok(1);
     };
-    let mut handle = LifecycleHandle::new(ModelRef::new(entry.morph, id)).as_system();
+    let mut handle = LifecycleHandle::new(entry.reference(id)).as_system();
     if let Some(lifecycle) = lifecycle {
         handle = handle.on(lifecycle);
     }
@@ -384,7 +391,9 @@ fn missing_columns(entry: &SubjectEntry, definition: &CompiledDefinition) -> Vec
 
 fn oversized_rate_limit_keys(entry: &SubjectEntry, attribute: &str, definition: &CompiledDefinition) -> Vec<String> {
     let prefix = crate::config::LifecycleConfig::current().rate_limits_prefix;
-    let key = "0".repeat(20);
+    // The longest key of each type (the PHP `keyLength`).
+    let key = "0".repeat(crate::keys::key_length(crate::keys::subject_key_type()));
+    let actor_key = "0".repeat(crate::keys::key_length(crate::keys::actor_key_type()));
     let mut oversized = Vec::new();
     for transition in &definition.transitions {
         if transition.rate_limits.is_empty() {
@@ -395,7 +404,7 @@ fn oversized_rate_limit_keys(entry: &SubjectEntry, attribute: &str, definition: 
                 transition
                     .actor_types
                     .iter()
-                    .map(|kind| Some(ModelRef::new(kind.clone(), key.clone()))),
+                    .map(|kind| Some(ModelRef::new(kind.clone(), actor_key.clone()))),
             )
             .collect();
         let longest = actors

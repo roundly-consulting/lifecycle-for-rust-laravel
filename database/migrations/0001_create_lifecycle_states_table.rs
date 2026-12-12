@@ -7,7 +7,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("lifecycle_states", |table| {
             table.id();
-            table.morphs("subject");
+            crate::keys::subject_morphs(table);
             table.string("lifecycle").length(64);
             table.string("state").length(64);
             table.string("previous_state").length(64).nullable();
@@ -18,7 +18,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             table.date_time("frozen_at").nullable();
             table.date_time("frozen_until").nullable();
             table.text("frozen_reason").nullable();
-            table.nullable_morphs("frozen_by");
+            crate::keys::actor_morphs(table, "frozen_by");
             table.timestamps();
             table.unique(["subject_type", "subject_id", "lifecycle"]).name("lifecycle_states_subject_unique");
             table.index(["lifecycle", "state", "entered_at"]).name("lifecycle_states_dwell_idx");

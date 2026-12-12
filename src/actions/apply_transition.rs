@@ -22,7 +22,7 @@ impl ApplyTransition {
     /// A [`LifecycleError`] when the subject or lifecycle is unknown, a check denies it or the
     /// database fails.
     pub async fn execute(&self, mut request: TransitionRequest) -> Result<TransitionResult, LifecycleError> {
-        request.actor = crate::actor::resolve(request.actor.take(), request.system);
+        request.actor = crate::actor::resolve(request.actor.take(), request.system)?;
         Box::pin(executor::apply(&request)).await
     }
 }

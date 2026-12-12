@@ -8,7 +8,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("lifecycle_schedules", |table| {
             table.id();
-            table.morphs("subject");
+            crate::keys::subject_morphs(table);
             table.string("lifecycle").length(64);
             table.string("kind").length(16);
             table.string("transition").length(64);
@@ -24,7 +24,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             table.string("last_denial").length(64).nullable();
             table.string("outcome").length(32).nullable();
             table.boolean("is_override").default("0");
-            table.nullable_morphs("scheduled_by");
+            crate::keys::actor_morphs(table, "scheduled_by");
             table.jsonb("context").nullable();
             // Plain indexed columns, not foreign keys: an FK here would form a cycle with
             // lifecycle_transitions.schedule_id.

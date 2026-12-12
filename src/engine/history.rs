@@ -8,6 +8,7 @@ use super::Target;
 use crate::data::{Payload, ScheduledTransition, TransitionRecord};
 use crate::enums::TransitionKind;
 use crate::error::LifecycleError;
+use crate::keys::ActorKey;
 use crate::models::{LifecycleSchedule, LifecycleState, LifecycleTransition};
 
 /// The history rows of one subject's lifecycle.
@@ -75,9 +76,9 @@ pub(crate) async fn record_of(row: &LifecycleTransition) -> Result<TransitionRec
     Ok(record(row, reverted))
 }
 
-pub(crate) fn actor(kind: Option<&String>, id: Option<i64>) -> Option<ModelRef> {
+pub(crate) fn actor(kind: Option<&String>, id: Option<ActorKey>) -> Option<ModelRef> {
     match (kind, id) {
-        (Some(kind), Some(id)) => Some(ModelRef::new(kind.clone(), id)),
+        (Some(kind), Some(id)) => Some(ModelRef::new(kind.clone(), crate::keys::actor_ref(&id))),
         _ => None,
     }
 }
@@ -95,7 +96,7 @@ pub(crate) fn scheduled(row: &LifecycleSchedule) -> ScheduledTransition {
         status: row.status,
         attempts: row.attempts,
         next_warn_at: row.next_warn_at,
-        subject: ModelRef::new(row.subject_type.clone(), row.subject_id),
+        subject: ModelRef::new(row.subject_type.clone(), crate::keys::subject_ref(&row.subject_id)),
         last_denial: row.last_denial.clone(),
         outcome: row.outcome,
         finished_at: row.finished_at,
@@ -160,7 +161,8 @@ pub(crate) async fn insert(row: NewRow<'_>) -> Result<LifecycleTransition, Lifec
         .ok_or_else(|| LifecycleError::usage(format!("The history row #{id} vanished after its insert.")))
 }
 
-/// An integer actor key.
-pub(crate) fn actor_key(actor: &ModelRef) -> Option<i64> {
-    actor.int_key()
+/// An actor's key as this build stores it ([`ActorKey`]); the actor was checked on the way in
+/// ([`crate::actor::resolve`]), so `None` only for a key of another type given past it.
+pub(crate) fn actor_key(actor: &ModelRef) -> Option<ActorKey> {
+    crate::keys::actor(&actor.id)
 }

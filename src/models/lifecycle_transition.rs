@@ -12,7 +12,7 @@ pub struct LifecycleTransition {
     /// The subject's morph name.
     pub subject_type: String,
     /// The subject's key.
-    pub subject_id: i64,
+    pub subject_id: crate::keys::SubjectKey,
     /// The lifecycle attribute.
     pub lifecycle: String,
     /// What produced it.
@@ -26,7 +26,7 @@ pub struct LifecycleTransition {
     /// Who (morph name).
     pub actor_type: Option<String>,
     /// Who (key).
-    pub actor_id: Option<i64>,
+    pub actor_id: Option<crate::keys::ActorKey>,
     /// Performed by the system.
     #[default]
     pub is_system: bool,
@@ -72,7 +72,7 @@ impl LifecycleTransitionFactory {
     fn definition(fake: &mut Faker) -> impl IntoCreate<LifecycleTransition> {
         create!(LifecycleTransition {
             subject_type: "subject",
-            subject_id: fake.number(1_i64..=1_000_000),
+            subject_id: crate::keys::fake_subject(fake),
             lifecycle: "status",
             kind: TransitionKind::Transition,
             transition: Some("publish".to_owned()),

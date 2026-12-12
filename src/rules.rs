@@ -8,7 +8,7 @@
 //! # use lifecycle_for_rust_laravel::{Definition, LifecycleBuilder, LifecycleSubject, Lifecycles};
 //! # #[model]
 //! # pub struct Listing {
-//! #     pub id: i64,
+//! #     pub id: lifecycle_for_rust_laravel::SubjectKey,
 //! #     pub status: Option<String>,
 //! # }
 //! # #[model]

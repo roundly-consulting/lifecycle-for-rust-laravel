@@ -22,6 +22,15 @@ postgres = ["laravel-rust/database-postgres", "package-toolkit-for-rust-laravel/
 mysql = ["laravel-rust/database-mysql", "package-toolkit-for-rust-laravel/mysql", "teams-for-rust-laravel?/mysql"]
 # Multi-tenant subjects: a teams-scoped subject is acted on inside its own team's context.
 teams = ["dep:teams-for-rust-laravel"]
+## Subjects (`subject_id`) keyed by UUID (`LIFECYCLE_KEY_TYPE=uuid`) instead of an integer.
+uuid-keys = []
+## Subjects keyed by ULID (`LIFECYCLE_KEY_TYPE=ulid`).
+ulid-keys = []
+## Actors (`actor_id`, `frozen_by_id`, `scheduled_by_id`) keyed by UUID
+## (`LIFECYCLE_ACTOR_KEY_TYPE=uuid`) instead of an integer.
+uuid-actor-keys = []
+## Actors keyed by ULID (`LIFECYCLE_ACTOR_KEY_TYPE=ulid`).
+ulid-actor-keys = []
 
 [package.metadata.docs.rs]
 features = ["sqlite"]

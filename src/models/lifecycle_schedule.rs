@@ -12,7 +12,7 @@ pub struct LifecycleSchedule {
     /// The subject's morph name.
     pub subject_type: String,
     /// The subject's key.
-    pub subject_id: i64,
+    pub subject_id: crate::keys::SubjectKey,
     /// The lifecycle attribute.
     pub lifecycle: String,
     /// Expiry or transition.
@@ -48,7 +48,7 @@ pub struct LifecycleSchedule {
     /// Who scheduled it (morph name).
     pub scheduled_by_type: Option<String>,
     /// Who scheduled it (key).
-    pub scheduled_by_id: Option<i64>,
+    pub scheduled_by_id: Option<crate::keys::ActorKey>,
     /// `{reason, payload, is_system}` of a scheduled transition.
     pub context: Option<serde_json::Value>,
     /// The history row that created it.
@@ -95,7 +95,7 @@ impl LifecycleScheduleFactory {
     fn definition(fake: &mut Faker) -> impl IntoCreate<LifecycleSchedule> {
         create!(LifecycleSchedule {
             subject_type: "subject",
-            subject_id: fake.number(1_i64..=1_000_000),
+            subject_id: crate::keys::fake_subject(fake),
             lifecycle: "status",
             kind: ScheduleKind::Transition,
             transition: "publish",

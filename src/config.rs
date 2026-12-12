@@ -22,11 +22,11 @@ pub struct LifecycleConfig {
     #[env("LIFECYCLE_RUN_MIGRATIONS", default = true)]
     pub run_migrations: bool,
 
-    /// The subjects' key type (`LIFECYCLE_KEY_TYPE`): only `bigint` is supported.
+    /// The subjects' key type (`LIFECYCLE_KEY_TYPE`): the build's ([`subject_key_type`](crate::subject_key_type)).
     #[env("LIFECYCLE_KEY_TYPE", default = "bigint")]
     pub key_type: String,
 
-    /// The actors' key type (`LIFECYCLE_ACTOR_KEY_TYPE`): only `bigint` is supported.
+    /// The actors' key type (`LIFECYCLE_ACTOR_KEY_TYPE`): the build's ([`actor_key_type`](crate::actor_key_type)).
     #[env("LIFECYCLE_ACTOR_KEY_TYPE", default = "bigint")]
     pub actor_key_type: String,
 
@@ -205,19 +205,36 @@ impl LifecycleConfig {
         laravel::config().section::<Self>().clone()
     }
 
-    /// Only `bigint` keys are supported: the morph id columns are integers.
+    /// The key types must be the ones this build stores ([`subject_key_type`](crate::subject_key_type),
+    /// [`actor_key_type`](crate::actor_key_type)): the morph id columns' types are fixed at compile
+    /// time.
     ///
     /// # Errors
     ///
     /// A message naming the setting otherwise.
     pub fn validate(&self) -> Result<(), String> {
-        for (key, value) in [
-            ("LIFECYCLE_KEY_TYPE", &self.key_type),
-            ("LIFECYCLE_ACTOR_KEY_TYPE", &self.actor_key_type),
+        for (key, value, built, features) in [
+            (
+                "LIFECYCLE_KEY_TYPE",
+                &self.key_type,
+                crate::keys::subject_key_type(),
+                "`uuid-keys` or `ulid-keys`",
+            ),
+            (
+                "LIFECYCLE_ACTOR_KEY_TYPE",
+                &self.actor_key_type,
+                crate::keys::actor_key_type(),
+                "`uuid-actor-keys` or `ulid-actor-keys`",
+            ),
         ] {
-            if value != "bigint" {
+            if !["bigint", "uuid", "ulid"].contains(&value.as_str()) {
                 return Err(format!(
-                    "[{key}] must be \"bigint\": uuid and ulid keys are not supported by the Rust twin yet, [{value}] given."
+                    "[{key}] must be \"bigint\", \"uuid\" or \"ulid\", [{value}] given."
+                ));
+            }
+            if value != built {
+                return Err(format!(
+                    "[{key}] must be \"{built}\", the type this build stores (enable the {features} feature for another), [{value}] given."
                 ));
             }
         }

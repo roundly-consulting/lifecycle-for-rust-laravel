@@ -500,16 +500,21 @@ pub(crate) async fn finish(
 }
 
 /// Pauses every pending row of a trashed subject.
-pub(crate) async fn pause(morph: &str, id: i64) -> Result<(), LifecycleError> {
+pub(crate) async fn pause(morph: &str, id: crate::keys::SubjectKey) -> Result<(), LifecycleError> {
     shift(morph, id, ScheduleStatus::Pending, ScheduleStatus::Paused).await
 }
 
 /// Resumes them after a restore.
-pub(crate) async fn resume(morph: &str, id: i64) -> Result<(), LifecycleError> {
+pub(crate) async fn resume(morph: &str, id: crate::keys::SubjectKey) -> Result<(), LifecycleError> {
     shift(morph, id, ScheduleStatus::Paused, ScheduleStatus::Pending).await
 }
 
-async fn shift(morph: &str, id: i64, from: ScheduleStatus, to: ScheduleStatus) -> Result<(), LifecycleError> {
+async fn shift(
+    morph: &str,
+    id: crate::keys::SubjectKey,
+    from: ScheduleStatus,
+    to: ScheduleStatus,
+) -> Result<(), LifecycleError> {
     LifecycleSchedule::query()
         .filter(LifecycleSchedule::subject_type.eq(morph))
         .filter(LifecycleSchedule::subject_id.eq(id))

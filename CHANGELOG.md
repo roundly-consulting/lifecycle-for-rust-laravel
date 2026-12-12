@@ -31,3 +31,11 @@ All notable changes to `lifecycle-for-rust-laravel` are documented in this file.
   route middleware and `LIFECYCLE_ACTOR_FROM_AUTH` (the PHP twin's `actor.from_auth`).
 - `LifecycleError::to_validation_error(field)`, the PHP twin's `toValidationException()`.
 - `ModelRef`, `RefKey` and `async_trait` re-exported at the crate root.
+- UUID and ULID subject and actor keys (`lifecycle.key_type`, `lifecycle.actor_key_type`): the
+  `uuid-keys` / `ulid-keys` and `uuid-actor-keys` / `ulid-actor-keys` features type the `subject_id`
+  and actor columns (`SubjectKey`, `ActorKey`), and the boot stops when the setting names another type.
+
+### Changed
+
+- An actor whose key the build can't store (a non-canonical `"05"`, a key of another type) is refused
+  with `InvalidUsage` instead of being recorded without its key.

@@ -11,7 +11,7 @@ use crate::subject::SubjectEntry;
 pub(crate) struct InitializeLifecycle;
 
 impl InitializeLifecycle {
-    pub(crate) async fn execute(entry: &Arc<SubjectEntry>, id: i64) -> Result<(), LifecycleError> {
+    pub(crate) async fn execute(entry: &Arc<SubjectEntry>, id: crate::keys::SubjectKey) -> Result<(), LifecycleError> {
         ops::initialize(entry, id).await
     }
 }
@@ -20,7 +20,11 @@ impl InitializeLifecycle {
 pub(crate) struct SubjectSaved;
 
 impl SubjectSaved {
-    pub(crate) async fn execute(entry: &Arc<SubjectEntry>, id: i64, changed: &[&str]) -> Result<(), LifecycleError> {
+    pub(crate) async fn execute(
+        entry: &Arc<SubjectEntry>,
+        id: crate::keys::SubjectKey,
+        changed: &[&str],
+    ) -> Result<(), LifecycleError> {
         ops::subject_saved(entry, id, changed).await
     }
 }
@@ -29,7 +33,11 @@ impl SubjectSaved {
 pub(crate) struct SubjectDeleted;
 
 impl SubjectDeleted {
-    pub(crate) async fn execute(entry: &Arc<SubjectEntry>, id: i64, forced: bool) -> Result<(), LifecycleError> {
+    pub(crate) async fn execute(
+        entry: &Arc<SubjectEntry>,
+        id: crate::keys::SubjectKey,
+        forced: bool,
+    ) -> Result<(), LifecycleError> {
         ops::subject_deleted(entry, id, forced).await
     }
 }
@@ -38,7 +46,7 @@ impl SubjectDeleted {
 pub(crate) struct SubjectRestored;
 
 impl SubjectRestored {
-    pub(crate) async fn execute(entry: &Arc<SubjectEntry>, id: i64) -> Result<(), LifecycleError> {
+    pub(crate) async fn execute(entry: &Arc<SubjectEntry>, id: crate::keys::SubjectKey) -> Result<(), LifecycleError> {
         ops::subject_restored(entry, id).await
     }
 }

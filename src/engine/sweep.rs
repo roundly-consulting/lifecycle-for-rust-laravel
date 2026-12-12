@@ -200,7 +200,9 @@ async fn run(target: &Target, id: i64, now: Timestamp) -> Result<ScheduleRun, Li
         by.insert("type".to_owned(), Value::String(kind.clone()));
         by.insert(
             "id".to_owned(),
-            schedule.scheduled_by_id.map_or(Value::Null, Value::from),
+            schedule.scheduled_by_id.map_or(Value::Null, |id| {
+                serde_json::to_value(crate::keys::actor_ref(&id)).unwrap_or_default()
+            }),
         );
         extra.insert("scheduled_by".to_owned(), Value::Object(by));
     }

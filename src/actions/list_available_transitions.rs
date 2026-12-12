@@ -25,7 +25,7 @@ impl ListAvailableTransitions {
         &self,
         mut query: AvailableTransitionsQuery,
     ) -> Result<Vec<AvailableTransition>, LifecycleError> {
-        query.actor = crate::actor::resolve(query.actor.take(), query.system);
+        query.actor = crate::actor::resolve(query.actor.take(), query.system)?;
         ops::available(&query).await
     }
 }

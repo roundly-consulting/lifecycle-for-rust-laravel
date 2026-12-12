@@ -65,7 +65,7 @@ impl LifecycleServiceProvider {
     }
 }
 
-fn entry<M: LifecycleSubject>(model: &M) -> (&'static str, i64) {
+fn entry<M: LifecycleSubject>(model: &M) -> (&'static str, crate::keys::SubjectKey) {
     (M::META.morph, *M::META.key.get(model))
 }
 

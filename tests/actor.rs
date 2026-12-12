@@ -1,6 +1,15 @@
 //! The request's authenticated user as the actor of a call without `by()` (the PHP
 //! `lifecycle.actor.from_auth`): the `ActorFromAuth` middleware and `LIFECYCLE_ACTOR_FROM_AUTH`.
 
+// Integer subjects and actors: the `uuid-keys` / `ulid-keys` / `uuid-actor-keys` /
+// `ulid-actor-keys` builds run tests/string_keys.rs.
+#![cfg(not(any(
+    feature = "uuid-keys",
+    feature = "ulid-keys",
+    feature = "uuid-actor-keys",
+    feature = "ulid-actor-keys"
+)))]
+
 mod common;
 
 use common::Listing;

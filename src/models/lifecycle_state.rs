@@ -11,7 +11,7 @@ pub struct LifecycleState {
     /// The subject's morph name.
     pub subject_type: String,
     /// The subject's key.
-    pub subject_id: i64,
+    pub subject_id: crate::keys::SubjectKey,
     /// The lifecycle attribute.
     pub lifecycle: String,
     /// The current state.
@@ -34,7 +34,7 @@ pub struct LifecycleState {
     /// Who froze it (morph name).
     pub frozen_by_type: Option<String>,
     /// Who froze it (key).
-    pub frozen_by_id: Option<i64>,
+    pub frozen_by_id: Option<crate::keys::ActorKey>,
     /// Created.
     pub created_at: Option<Timestamp>,
     /// Updated.
@@ -81,7 +81,7 @@ impl LifecycleStateFactory {
     fn definition(fake: &mut Faker) -> impl IntoCreate<LifecycleState> {
         create!(LifecycleState {
             subject_type: "subject",
-            subject_id: fake.number(1_i64..=1_000_000),
+            subject_id: crate::keys::fake_subject(fake),
             lifecycle: "status",
             state: "draft",
             entered_at: crate::time::now(),

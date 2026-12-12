@@ -11,6 +11,7 @@ use laravel::model::Model;
 use package_toolkit_for_rust_laravel::reference::{ModelRef, RefKey};
 
 use crate::config::LifecycleConfig;
+use crate::error::LifecycleError;
 
 tokio::task_local! {
     /// The request's authenticated user, for the calls the request makes.
@@ -94,31 +95,46 @@ where
     }
 }
 
-/// An actor named by its canonical digits ("5") is the integer actor 5, for the rules and the
-/// history alike; any other key stays as given.
-fn canonical(actor: ModelRef) -> ModelRef {
-    match actor.int_key() {
-        Some(id) if !matches!(actor.id, RefKey::Int(_)) => ModelRef::new(actor.kind, id),
-        _ => actor,
+/// An actor in the stored spelling of its key ([`ActorKey`](crate::ActorKey)), for the rules and
+/// the history alike: canonical digits ("5") are the integer actor 5, a lower-case ULID is upper
+/// case. A key of another type, or a non-canonical one ("05", "+5"), is refused, so the history
+/// never stores an actor type without its key.
+fn canonical(actor: ModelRef) -> Result<ModelRef, LifecycleError> {
+    match crate::keys::actor(&actor.id) {
+        Some(id) => Ok(ModelRef::new(actor.kind, crate::keys::actor_ref(&id))),
+        None => Err(LifecycleError::usage(format!(
+            "Only {} actor keys are supported, [{}] given.",
+            crate::keys::described(crate::keys::actor_key_type()),
+            actor.id
+        ))),
     }
 }
 
 /// The actor of a call: none for a system call, the explicit one, else the request's
 /// authenticated user (when `LIFECYCLE_ACTOR_FROM_AUTH` is on and [`ActorFromAuth`] runs).
-pub(crate) fn resolve(explicit: Option<ModelRef>, system: bool) -> Option<ModelRef> {
+///
+/// # Errors
+///
+/// [`LifecycleError::InvalidUsage`] for an actor whose key this build can't store.
+pub(crate) fn resolve(explicit: Option<ModelRef>, system: bool) -> Result<Option<ModelRef>, LifecycleError> {
     if system {
-        return None;
+        return Ok(None);
     }
     if let Some(actor) = explicit {
-        return Some(canonical(actor));
+        return canonical(actor).map(Some);
     }
     if !package_toolkit_for_rust_laravel::app::is_running() {
-        return None;
+        return Ok(None);
     }
     if !LifecycleConfig::current().actor_from_auth {
-        return None;
+        return Ok(None);
     }
-    AUTHENTICATED.try_with(Clone::clone).ok().flatten()
+    AUTHENTICATED
+        .try_with(Clone::clone)
+        .ok()
+        .flatten()
+        .map(canonical)
+        .transpose()
 }
 
 #[cfg(test)]
@@ -127,10 +143,23 @@ mod tests {
 
     #[test]
     fn a_system_call_has_no_actor_and_an_explicit_one_wins() {
-        let ada = ModelRef::new("user", 1);
-        assert_eq!(resolve(Some(ada.clone()), true), None);
-        assert_eq!(resolve(Some(ada.clone()), false), Some(ada));
+        let ada = ModelRef::new("user", crate::keys::actor_ref(&crate::ActorKey::default()));
+        assert_eq!(resolve(Some(ada.clone()), true).ok(), Some(None));
+        assert_eq!(resolve(Some(ada.clone()), false).ok(), Some(Some(ada)));
         // Outside an application and outside a request: nobody.
-        assert_eq!(resolve(None, false), None);
+        assert_eq!(resolve(None, false).ok(), Some(None));
+    }
+
+    #[test]
+    fn an_actor_key_of_another_type_is_refused() {
+        let wrong = if crate::actor_key_type() == "bigint" {
+            ModelRef::new("user", "05")
+        } else {
+            ModelRef::new("user", 5)
+        };
+        assert!(matches!(
+            resolve(Some(wrong), false),
+            Err(LifecycleError::InvalidUsage(_))
+        ));
     }
 }

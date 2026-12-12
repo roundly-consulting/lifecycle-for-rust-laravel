@@ -44,6 +44,9 @@ tests and docs.rs only. For multi-tenant subjects on teams, switch on the `teams
 lifecycle-for-rust-laravel = { version = "0.1", features = ["teams"] }
 ```
 
+Subjects keyed by UUID or ULID take the `uuid-keys` / `ulid-keys` feature (`LIFECYCLE_KEY_TYPE`),
+actors the `uuid-actor-keys` / `ulid-actor-keys` feature (`LIFECYCLE_ACTOR_KEY_TYPE`).
+
 ## Usage
 
 Define the lifecycle once, attach it to the model and register the model with the provider:
