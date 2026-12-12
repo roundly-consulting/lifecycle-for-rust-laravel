@@ -110,6 +110,47 @@ jobs:
         run: cargo test --doc --workspace --features "$FEATURES"
 
   # Real-engine leg: the same tests on PostgreSQL.
+  # Subjects and actors keyed by UUID or ULID (`uuid-keys` / `ulid-keys` + `uuid-actor-keys` /
+  # `ulid-actor-keys`), on SQLite and PostgreSQL.
+  test-keys:
+    name: Host keys (${{ matrix.keys }}, ${{ matrix.driver }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        keys: [uuid, ulid]
+        driver: [sqlite, postgres]
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_DB: testing, POSTGRES_USER: testing, POSTGRES_PASSWORD: secret }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v7
+        with: { path: "${{ github.event.repository.name }}", persist-credentials: false }
+      - env: { PRIVATE_REPOS_TOKEN: "${{ secrets.PRIVATE_REPOS_TOKEN }}", SECRETS: "${{ toJSON(secrets) }}" }
+        run: |
+          DEPLOY_KEYS="$(jq -c 'with_entries(select(.key | startswith("DEPLOY_KEY_")))' <<<"$SECRETS")"
+          unset SECRETS
+          export DEPLOY_KEYS
+          bash ${{ github.event.repository.name }}/.github/scripts/checkout-siblings.sh ${{ github.event.repository.name }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: "${{ github.event.repository.name }}" }
+      - name: Subject and actor keys
+        working-directory: ${{ github.event.repository.name }}
+        env:
+          DB_CONNECTION: ${{ matrix.driver == 'postgres' && 'pgsql' || 'sqlite' }}
+          DATABASE_URL: ${{ matrix.driver == 'postgres' && 'postgres://testing:secret@127.0.0.1:5432/testing' || 'sqlite::memory:' }}
+        run: cargo test --workspace --features "${{ matrix.driver }},teams,${{ matrix.keys }}-keys,${{ matrix.keys }}-actor-keys"
+      - name: Subject keys alone
+        working-directory: ${{ github.event.repository.name }}
+        env:
+          DB_CONNECTION: ${{ matrix.driver == 'postgres' && 'pgsql' || 'sqlite' }}
+          DATABASE_URL: ${{ matrix.driver == 'postgres' && 'postgres://testing:secret@127.0.0.1:5432/testing' || 'sqlite::memory:' }}
+        run: cargo test --workspace --features "${{ matrix.driver }},${{ matrix.keys }}-keys"
+
   test-pgsql:
     name: PostgreSQL
     runs-on: ubuntu-latest
