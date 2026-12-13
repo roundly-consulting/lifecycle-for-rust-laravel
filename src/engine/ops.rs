@@ -435,6 +435,17 @@ pub(crate) async fn adopt_all(
             query = query.filter(col(entry.key).gt(after));
         }
         let ids: Vec<SubjectKey> = query.pluck(entry.key).await?;
+        // Laravel Rust binds a ULID upper case: a table holding lower-case ULIDs (PHP's
+        // `HasUlids`) compares every row as greater than the cursor, so the next page would
+        // repeat this one forever.
+        if let Some(after) = after
+            && ids.iter().any(|id| *id <= after)
+        {
+            return Err(LifecycleError::Framework(laravel::Error::msg(format!(
+                "Adopting [{}] stopped: the keys did not move past [{after}]. ULID keys must be stored upper case.",
+                entry.table
+            ))));
+        }
         let Some(last) = ids.last() else {
             break;
         };

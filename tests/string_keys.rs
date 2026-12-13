@@ -288,3 +288,35 @@ async fn a_key_type_other_than_the_build_stores_stops_the_boot() {
         assert!(error.contains(key), "{error}");
     }
 }
+
+// Laravel Rust binds a ULID upper case and PHP's `HasUlids` stores it lower case, so a cursor over
+// lower-case keys never moves: adoption stops with an error instead of repeating a page forever.
+#[cfg(feature = "ulid-keys")]
+#[laravel::test(app = keyed)]
+async fn adopting_lower_case_ulids_stops_instead_of_looping(app: Application) -> laravel::Result<()> {
+    let _ = &app;
+    let rows: Vec<_> = (0..3)
+        .map(|_| laravel::db::values! { id: laravel::str::ulid().to_string().to_ascii_lowercase(), title: "lamp" })
+        .collect();
+    laravel::db::table("gadgets").insert(rows).await?;
+    let walked = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        lifecycle()
+            .await?
+            .adopt_all(lifecycle_for_rust_laravel::data::AdoptAllRequest::new("gadget").chunk(2))
+            .await
+    })
+    .await;
+    let Ok(walked) = walked else {
+        panic!("it repeated a page forever");
+    };
+    // SQLite compares bytes: every lower-case key sorts after the upper-case cursor, so the walk
+    // must stop with an error. PostgreSQL's default collation orders letters case-insensitively,
+    // so there it may finish.
+    if std::env::var("DB_CONNECTION").map_or(true, |connection| connection == "sqlite") {
+        let Err(error) = walked else {
+            panic!("the walk must stop with an error, got {walked:?}");
+        };
+        assert!(error.to_string().contains("did not move past"), "{error}");
+    }
+    Ok(())
+}
