@@ -11,6 +11,7 @@ use crate::data::Denial;
 use crate::definition::{QuotaMax, QuotaRule};
 use crate::enums::DenialCode;
 use crate::error::LifecycleError;
+use crate::keys::SubjectKey;
 use crate::subject::{self, RawRow};
 use crate::time;
 
@@ -112,7 +113,7 @@ pub(crate) async fn entering(
             query
         };
         let limit = u64::try_from(max).unwrap_or(u64::MAX);
-        let current = query.limit(limit).pluck::<i64>(target.entry.key).await?.len();
+        let current = query.limit(limit).pluck::<SubjectKey>(target.entry.key).await?.len();
         let current = i64::try_from(current).unwrap_or(i64::MAX);
         if current >= max {
             denials.push(Denial::code(DenialCode::QuotaExceeded, params(current.min(max))).source("quota"));

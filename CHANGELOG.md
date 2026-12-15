@@ -39,3 +39,7 @@ All notable changes to `lifecycle-for-rust-laravel` are documented in this file.
 
 - An actor whose key the build can't store (a non-canonical `"05"`, a key of another type) is refused
   with `InvalidUsage` instead of being recorded without its key.
+
+### Fixed
+
+- A quota on a UUID or ULID subject counts its partition instead of failing with a 500 (the count decoded keys as integers).

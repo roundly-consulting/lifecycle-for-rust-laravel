@@ -56,6 +56,7 @@ impl Definition for GadgetLifecycle {
             .states(["draft", "active", "closed"])
             .initial("draft")
             .terminal(["closed"]);
+        lifecycle.state("active").quota(1, ["title"]);
         lifecycle
             .transition("publish")
             .from(["draft"])
@@ -318,5 +319,20 @@ async fn adopting_lower_case_ulids_stops_instead_of_looping(app: Application) ->
         };
         assert!(error.to_string().contains("did not move past"), "{error}");
     }
+    Ok(())
+}
+
+#[laravel::test(app = keyed)]
+async fn a_quota_counts_string_keyed_subjects(app: Application) -> laravel::Result<()> {
+    let _ = &app;
+    let first = gadget("quota").await?;
+    let second = gadget("quota").await?;
+    lifecycle_of(&first).as_system().apply("publish").await?;
+    let error = lifecycle_of(&second).as_system().apply("publish").await;
+    let denied = match &error {
+        Err(error) => error.decision().is_some_and(|decision| decision.has("quota_exceeded")),
+        Ok(_) => false,
+    };
+    assert!(denied, "{error:?}");
     Ok(())
 }
