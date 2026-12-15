@@ -347,18 +347,23 @@ async fn execute(
         if let Some(handler) = transition.as_ref().and_then(|transition| transition.handler.clone())
             && handler.compensates()
         {
-            handler
-                .compensate(&RollbackContext {
-                    subject: target.subject(&row),
-                    lifecycle: history_row.lifecycle.clone(),
-                    reverted: history::record(history_row, true),
-                    from: from.clone(),
-                    to: to.clone(),
-                    actor: actor.clone(),
-                    reason: request.reason.clone(),
-                    now,
-                })
-                .await?;
+            let compensation = RollbackContext {
+                subject: target.subject(&row),
+                lifecycle: history_row.lifecycle.clone(),
+                reverted: history::record(history_row, true),
+                from: from.clone(),
+                to: to.clone(),
+                actor: actor.clone(),
+                reason: request.reason.clone(),
+                now,
+            };
+            crate::subject::engine_writes(
+                target.entry.morph,
+                target.id,
+                &target.lifecycle,
+                handler.compensate(&compensation),
+            )
+            .await?;
         }
         let version = record.version + 1;
         let name = history_row.transition.clone().unwrap_or_default();

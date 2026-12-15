@@ -132,6 +132,36 @@ pub async fn allow_direct_writes<F: Future>(work: F) -> F::Output {
     DIRECT_WRITES.scope((), work).await
 }
 
+tokio::task_local! {
+    // The (subject type, key, lifecycle) triples the engine is writing right now: their handlers,
+    // hooks and compensations may save the subject, and those saves are the engine's own, not a
+    // host write to adopt (PHP `WriteGuard::engine`). Scoped like `DIRECT_WRITES`.
+    static ENGINE_WRITES: Vec<(&'static str, crate::keys::SubjectKey, String)>;
+}
+
+/// Runs `work` as the engine's own write of `lifecycle` on the subject.
+pub(crate) async fn engine_writes<F: Future>(
+    morph: &'static str,
+    id: crate::keys::SubjectKey,
+    lifecycle: &str,
+    work: F,
+) -> F::Output {
+    let mut scope = ENGINE_WRITES.try_with(Clone::clone).unwrap_or_default();
+    scope.push((morph, id, lifecycle.to_owned()));
+    ENGINE_WRITES.scope(scope, work).await
+}
+
+/// Whether the engine is writing `lifecycle` on the subject in the current task.
+pub(crate) fn in_engine(morph: &str, id: crate::keys::SubjectKey, lifecycle: &str) -> bool {
+    ENGINE_WRITES
+        .try_with(|scope| {
+            scope
+                .iter()
+                .any(|(kind, key, name)| *kind == morph && *key == id && name == lifecycle)
+        })
+        .unwrap_or(false)
+}
+
 /// The lifecycle columns of a subject type.
 #[derive(Default)]
 pub struct Lifecycles {

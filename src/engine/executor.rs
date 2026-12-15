@@ -155,19 +155,23 @@ pub(crate) async fn perform(
         state: state.to_owned(),
         transition: context.clone(),
     };
-    if !same {
-        for hook in &definition.state(&from)?.on_exit {
-            hook.run(&hook_context(&from)).await?;
+    crate::subject::engine_writes(target.entry.morph, target.id, &target.lifecycle, async {
+        if !same {
+            for hook in &definition.state(&from)?.on_exit {
+                hook.run(&hook_context(&from)).await?;
+            }
         }
-    }
-    if let Some(handler) = &transition.handler {
-        handler.handle(context).await?;
-    }
-    if !same {
-        for hook in &state.on_enter {
-            hook.run(&hook_context(&to)).await?;
+        if let Some(handler) = &transition.handler {
+            handler.handle(context).await?;
         }
-    }
+        if !same {
+            for hook in &state.on_enter {
+                hook.run(&hook_context(&to)).await?;
+            }
+        }
+        Ok::<(), LifecycleError>(())
+    })
+    .await?;
     let fresh = target.row(true).await?;
     quotas::guard_scope(target, &to, same, &row, &fresh)?;
     if target.raw_state(&fresh).as_deref() != target.raw_state(&row).as_deref() {

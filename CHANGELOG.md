@@ -43,3 +43,4 @@ All notable changes to `lifecycle-for-rust-laravel` are documented in this file.
 ### Fixed
 
 - A quota on a UUID or ULID subject counts its partition instead of failing with a 500 (the count decoded keys as integers).
+- A handler, hook or compensation that saves the subject (e.g. its expiry column) during a transition no longer writes an extra `adopted` history row or fires `LifecycleAdopted`.

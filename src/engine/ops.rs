@@ -609,6 +609,11 @@ pub(crate) async fn subject_saved(
     changed: &[&str],
 ) -> Result<(), LifecycleError> {
     for (lifecycle, _) in &entry.lifecycles {
+        // A save from the engine's own handler, hook or compensation: the transition owns the row
+        // (it checks the state column and follows the expiry itself), as PHP's `inEngine` skip.
+        if crate::subject::in_engine(entry.morph, id, lifecycle) {
+            continue;
+        }
         let target = Target::in_entry(Arc::clone(entry), id, Some(lifecycle))?;
         if changed.contains(&lifecycle.as_str()) {
             // The safety net behind `guard_state_writes`: a model that doesn't call it from
