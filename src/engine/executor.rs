@@ -343,6 +343,16 @@ async fn replay(
 
 /// A check without writes.
 pub(crate) async fn check(request: &TransitionRequest) -> Result<Decision, LifecycleError> {
+    check_with(request, false).await
+}
+
+/// A check without writes, with `apply`'s input rules: a reason and the payload are checked even
+/// when the request leaves them out (the fake's view of what `apply` would refuse).
+pub(crate) async fn check_as_apply(request: &TransitionRequest) -> Result<Decision, LifecycleError> {
+    check_with(request, true).await
+}
+
+async fn check_with(request: &TransitionRequest, apply_inputs: bool) -> Result<Decision, LifecycleError> {
     let subject = request
         .subject
         .as_ref()
@@ -367,6 +377,11 @@ pub(crate) async fn check(request: &TransitionRequest) -> Result<Decision, Lifec
         Err(denial) => return Ok(Decision::deny(vec![denial])),
     };
     let record = records::find(&target).await?;
-    let evaluation = pipeline::evaluation(&target, &row, request, &transition, &current, Mode::Check, record, None)?;
+    let mut evaluation =
+        pipeline::evaluation(&target, &row, request, &transition, &current, Mode::Check, record, None)?;
+    if apply_inputs {
+        evaluation.reason_given = true;
+        evaluation.payload_given = true;
+    }
     pipeline::evaluate(&evaluation).await
 }

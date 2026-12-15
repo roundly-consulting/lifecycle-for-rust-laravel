@@ -199,3 +199,105 @@ async fn a_structural_refusal_comes_before_the_fake_denial(app: Application) -> 
     );
     Ok(())
 }
+
+fn denial_codes(error: &lifecycle_for_rust_laravel::LifecycleError) -> Vec<String> {
+    error
+        .decision()
+        .map_or_default(lifecycle_for_rust_laravel::Decision::codes)
+}
+
+#[laravel::test(app = common::create)]
+async fn an_apply_only_denial_comes_before_the_fake_denial(app: Application) -> laravel::Result<()> {
+    let fake = faked(&app);
+    let user = create!(User { name: "Ada" }).await?;
+    let listing = create!(Listing {
+        user_id: Some(user.id),
+        status: None
+    })
+    .await?;
+    let handle = lifecycle_of(&listing).by(&user);
+    handle.apply("publish").await?;
+    handle.apply("close").await?;
+    fake.deny_next("reopen", DenialCode::GuardFailed, None);
+    let error = handle.apply("reopen").await.unwrap_err();
+    assert_eq!(denial_codes(&error), ["reason_required"]);
+    // The real refusal didn't use up the one-shot denial.
+    let error = handle.clone().because("Back on").apply("reopen").await.unwrap_err();
+    assert_eq!(denial_codes(&error), ["guard_failed"]);
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn a_real_schedule_refusal_comes_before_the_fake_denial(app: Application) -> laravel::Result<()> {
+    let fake = faked(&app);
+    let user = create!(User { name: "Ada" }).await?;
+    let listing = create!(Listing {
+        user_id: Some(user.id),
+        status: None
+    })
+    .await?;
+    let at = laravel::time::Timestamp::now() + laravel::time::ToSpan::hours(2);
+    lifecycle_of(&listing).by(&user).apply("publish").await?;
+    fake.deny_next("close", DenialCode::GuardFailed, None);
+    // `close` doesn't allow the system, so it can't be scheduled at all.
+    let error = lifecycle_of(&listing)
+        .as_system()
+        .schedule("close", at)
+        .await
+        .unwrap_err();
+    assert_eq!(denial_codes(&error), ["system_not_allowed"]);
+    fake.deny_next("expire", DenialCode::GuardFailed, None);
+    let error = lifecycle_of(&listing)
+        .by(&user)
+        .schedule("expire", at)
+        .await
+        .unwrap_err();
+    assert_eq!(denial_codes(&error), ["system_only"]);
+    let error = lifecycle_of(&listing)
+        .as_system()
+        .schedule("expire", at)
+        .await
+        .unwrap_err();
+    assert_eq!(denial_codes(&error), ["guard_failed"]);
+    let scheduled = lifecycle_of(&listing).scheduled().await?;
+    assert!(
+        scheduled
+            .iter()
+            .all(|row| row.kind == lifecycle_for_rust_laravel::enums::ScheduleKind::Expiry),
+        "{scheduled:?}"
+    );
+    // The `close` one-shot is still armed.
+    let error = lifecycle_of(&listing).by(&user).apply("close").await.unwrap_err();
+    assert_eq!(denial_codes(&error), ["guard_failed"]);
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn the_fake_keeps_the_real_denials_of_available_transitions(app: Application) -> laravel::Result<()> {
+    let fake = faked(&app);
+    let owner = create!(User { name: "Ada" }).await?;
+    let stranger = create!(User { name: "Bob" }).await?;
+    let listing = create!(Listing {
+        user_id: Some(owner.id),
+        status: None
+    })
+    .await?;
+    let real: Vec<_> = lifecycle_of(&listing)
+        .by(&stranger)
+        .allowed_transitions(true)
+        .await?
+        .into_iter()
+        .filter(|transition| transition.name == "publish")
+        .collect();
+    assert!(!real.is_empty() && !real[0].allowed);
+    fake.deny_next("publish", DenialCode::GuardFailed, None);
+    let faked: Vec<_> = lifecycle_of(&listing)
+        .by(&stranger)
+        .allowed_transitions(true)
+        .await?
+        .into_iter()
+        .filter(|transition| transition.name == "publish")
+        .collect();
+    assert_eq!(faked, real);
+    Ok(())
+}

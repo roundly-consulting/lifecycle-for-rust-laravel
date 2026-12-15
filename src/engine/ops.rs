@@ -176,6 +176,43 @@ pub(crate) async fn schedule(request: &ScheduleRequest) -> Result<ScheduledTrans
     .await
 }
 
+/// What [`schedule`] would decide, without writing (the fake's view): resolve, then the
+/// schedule checks. An error stands for a refusal the real call reports itself.
+pub(crate) async fn check_schedule(request: &ScheduleRequest) -> Result<Decision, LifecycleError> {
+    let target = Target::of(&request.subject, request.lifecycle.as_deref()).await?;
+    let row = target.row(false).await?;
+    if row.trashed(&target.entry) {
+        return Err(LifecycleError::SubjectTrashed(target.describe()));
+    }
+    let record = records::find(&target).await?;
+    let current = target.current(&row)?;
+    let transition = match pipeline::resolve(&target.definition, Some(&request.transition), None, &current)? {
+        Ok(transition) => transition,
+        Err(denial) => return Ok(Decision::deny(vec![denial])),
+    };
+    let transition_request = TransitionRequest {
+        subject: Some(request.subject.clone()),
+        lifecycle: Some(target.lifecycle.clone()),
+        transition: Some(transition.name.clone()),
+        actor: request.actor.clone(),
+        system: request.system,
+        reason: request.reason.clone(),
+        payload: request.payload.clone(),
+        ..TransitionRequest::default()
+    };
+    let evaluation = pipeline::evaluation(
+        &target,
+        &row,
+        &transition_request,
+        &transition,
+        &current,
+        Mode::Apply,
+        record,
+        None,
+    )?;
+    pipeline::evaluate_schedule(&evaluation).await
+}
+
 /// Cancels the open schedule of a transition: `false` when there is none.
 pub(crate) async fn cancel_scheduled(request: &CancelScheduleRequest) -> Result<bool, LifecycleError> {
     let target = Target::of(&request.subject, request.lifecycle.as_deref()).await?;

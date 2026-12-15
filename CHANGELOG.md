@@ -45,3 +45,4 @@ All notable changes to `lifecycle-for-rust-laravel` are documented in this file.
 - A quota on a UUID or ULID subject counts its partition instead of failing with a 500 (the count decoded keys as integers).
 - A handler, hook or compensation that saves the subject (e.g. its expiry column) during a transition no longer writes an extra `adopted` history row or fires `LifecycleAdopted`.
 - A rollback whose compensating handler writes the lifecycle column directly is refused with `DirectStateWrite`, as a transition handler already is.
+- `LifecycleFake`: a forced denial (`deny_next`) now applies only where the real engine would allow the call: `apply` checks the reason and payload first, `schedule` runs the real schedule checks first, and `available` keeps a transition's real denials; a one-shot stays armed until then.

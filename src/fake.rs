@@ -535,7 +535,7 @@ impl LifecycleApi for LifecycleFake {
         call.transition.clone_from(&request.transition);
         if let Some(name) = resolved(&request).await
             && self.forced(Some(&name), false).is_some()
-            && self.real.check(request.clone()).await?.allowed
+            && crate::engine::executor::check_as_apply(&request).await?.allowed
             && let Some(denial) = self.forced(Some(&name), true)
         {
             let decision = Decision::deny(vec![denial]);
@@ -585,7 +585,10 @@ impl LifecycleApi for LifecycleFake {
     async fn available(&self, query: AvailableTransitionsQuery) -> Result<Vec<AvailableTransition>, LifecycleError> {
         let mut available = self.real.available(query.clone()).await?;
         for transition in &mut available {
-            if let Some(denial) = self.forced(Some(&transition.name), false) {
+            // PHP's fake forces a denial only where the real rows pass.
+            if transition.allowed
+                && let Some(denial) = self.forced(Some(&transition.name), false)
+            {
                 transition.allowed = false;
                 transition.denials = vec![denial];
             }
@@ -642,7 +645,13 @@ impl LifecycleApi for LifecycleFake {
             transition: Some(request.transition.clone()),
             ..TransitionRequest::default()
         };
+        // The real schedule checks first (PHP `scheduleDecision`): a one-shot denial stays armed
+        // until the call would otherwise succeed.
         if let Some(name) = resolved(&structural).await
+            && self.forced(Some(&name), false).is_some()
+            && crate::engine::ops::check_schedule(&request)
+                .await
+                .is_ok_and(|decision| decision.allowed)
             && let Some(denial) = self.forced(Some(&name), true)
         {
             let decision = Decision::deny(vec![denial]);
