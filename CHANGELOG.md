@@ -47,3 +47,4 @@ All notable changes to `lifecycle-for-rust-laravel` are documented in this file.
 - A rollback whose compensating handler writes the lifecycle column directly is refused with `DirectStateWrite`, as a transition handler already is.
 - `LifecycleFake`: a forced denial (`deny_next`) now applies only where the real engine would allow the call: `apply` checks the reason and payload first, `schedule` runs the real schedule checks first, and `available` keeps a transition's real denials; a one-shot stays armed until then.
 - The history context cap (`LIFECYCLE_HISTORY_MAX_CONTEXT_BYTES`) measures the JSON as PHP's `json_encode` writes it (`\uXXXX` for non-ASCII, `\/`), so both twins refuse the same payloads.
+- The 250-byte rate limiter key check (at apply and in `lifecycle:validate`) counts the cache prefix (`CACHE_PREFIX`), as PHP does.

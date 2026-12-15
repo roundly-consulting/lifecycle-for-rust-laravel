@@ -7,7 +7,7 @@ use package_toolkit_for_rust_laravel::reference::ModelRef;
 
 use crate::data::{AdoptAllRequest, PruneOptions, SweepOptions};
 use crate::definition::{CompiledDefinition, render_graph};
-use crate::engine::pipeline::{RATE_LIMIT_KEY_LIMIT, rate_limit_key_of};
+use crate::engine::pipeline::{RATE_LIMIT_KEY_LIMIT, rate_limit_key_of, stored_rate_limit_key_length};
 use crate::enums::GraphFormat;
 use crate::error::LifecycleError;
 use crate::handle::LifecycleHandle;
@@ -410,16 +410,14 @@ fn oversized_rate_limit_keys(entry: &SubjectEntry, attribute: &str, definition: 
         let longest = actors
             .iter()
             .map(|actor| {
-                rate_limit_key_of(
+                stored_rate_limit_key_length(&rate_limit_key_of(
                     &prefix,
                     entry.morph,
                     attribute,
                     &transition.name,
                     actor.as_ref(),
                     Some(&key),
-                )
-                .len()
-                    + ":timer".len()
+                ))
             })
             .max()
             .unwrap_or(0);

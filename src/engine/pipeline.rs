@@ -480,6 +480,16 @@ mod window {
 /// The longest rate limiter key the cache accepts (the PHP twin's 250 bytes).
 pub(crate) const RATE_LIMIT_KEY_LIMIT: usize = 250;
 
+/// The length of a rate limiter key as the cache stores it (PHP `storedRateLimitKeyLength`):
+/// the store's prefix (`CACHE_PREFIX`), the key and the `:timer` suffix of its window.
+pub(crate) fn stored_rate_limit_key_length(key: &str) -> usize {
+    let prefix = laravel::config()
+        .section::<laravel::config::cache::Cache>()
+        .prefix
+        .len();
+    prefix + key.len() + ":timer".len()
+}
+
 fn rate_limit_key(evaluation: &Evaluation, per: RateLimitScope) -> Result<String, LifecycleError> {
     let context = &evaluation.context;
     let with_actor = per != RateLimitScope::Subject && context.actor.is_some();
@@ -493,7 +503,7 @@ fn rate_limit_key(evaluation: &Evaluation, per: RateLimitScope) -> Result<String
         actor,
         subject_key.as_deref(),
     );
-    let length = key.len() + ":timer".len();
+    let length = stored_rate_limit_key_length(&key);
     if length > RATE_LIMIT_KEY_LIMIT {
         return Err(LifecycleError::usage(format!(
             "The rate limiter key of [{}] is {length} bytes long; at most {RATE_LIMIT_KEY_LIMIT} fit.",

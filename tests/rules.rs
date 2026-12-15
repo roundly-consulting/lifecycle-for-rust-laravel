@@ -575,3 +575,27 @@ async fn the_models_guard_their_rows(app: Application) -> laravel::Result<()> {
     assert!(open_without_slot.is_err());
     Ok(())
 }
+
+fn long_cache_prefix() -> Application {
+    common::configure_with(common::provider().subject::<common::Bouncer>())
+        .with_env("CACHE_PREFIX", "p".repeat(230))
+        .create()
+}
+
+// PHP's `storedRateLimitKeyLength` counts the cache store's prefix: the stored key is
+// `<CACHE_PREFIX><key>:timer`.
+#[laravel::test(app = long_cache_prefix)]
+async fn the_rate_limit_key_length_counts_the_cache_prefix(app: Application) -> laravel::Result<()> {
+    let bouncer = create!(common::Bouncer { state: None, .. }).await?;
+    let user = create!(User { name: "Ada" }).await?;
+    let error = lifecycle_of(&bouncer).by(&user).apply("go").await;
+    assert!(
+        matches!(&error, Err(LifecycleError::InvalidUsage(message)) if message.contains("rate limiter key")),
+        "{error:?}"
+    );
+    app.command("lifecycle:validate bouncer")
+        .await
+        .assert_exit_code(1)
+        .assert_output_contains("rate_limit_key_too_long");
+    Ok(())
+}
