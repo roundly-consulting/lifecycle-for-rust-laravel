@@ -364,6 +364,15 @@ async fn execute(
                 handler.compensate(&compensation),
             )
             .await?;
+            // PHP `RollbackExecutor`'s dirty-state check, as `executor::perform` does after a
+            // handler: a compensation may not move the state column itself.
+            let fresh = target.row(true).await?;
+            if target.raw_state(&fresh).as_deref() != target.raw_state(&row).as_deref() {
+                return Err(LifecycleError::DirectStateWrite {
+                    subject: target.describe(),
+                    attribute: target.lifecycle.clone(),
+                });
+            }
         }
         let version = record.version + 1;
         let name = history_row.transition.clone().unwrap_or_default();

@@ -13,9 +13,11 @@ mod common;
 use laravel::model::{create, model, update};
 use laravel::testing::prelude::*;
 use laravel::time::{Timestamp, ToSpan};
-use lifecycle_for_rust_laravel::context::{TransitionContext, TransitionHandler};
+use lifecycle_for_rust_laravel::context::{RollbackContext, TransitionContext, TransitionHandler};
 use lifecycle_for_rust_laravel::enums::TransitionKind;
-use lifecycle_for_rust_laravel::{Definition, LifecycleBuilder, LifecycleSubject, Lifecycles, lifecycle_of};
+use lifecycle_for_rust_laravel::{
+    Definition, LifecycleBuilder, LifecycleError, LifecycleSubject, Lifecycles, lifecycle_of,
+};
 
 /// A listing row whose active state follows its `expires_at` column.
 #[model(table = "listings", morph = "ttl_listing")]
@@ -49,6 +51,28 @@ impl TransitionHandler for SetExpiry {
     }
 }
 
+/// A compensation that writes the state column straight to the table.
+struct Clobber;
+
+#[package_toolkit_for_rust_laravel::async_trait]
+impl TransitionHandler for Clobber {
+    async fn handle(&self, _context: &TransitionContext) -> laravel::Result<()> {
+        Ok(())
+    }
+
+    fn compensates(&self) -> bool {
+        true
+    }
+
+    async fn compensate(&self, context: &RollbackContext) -> laravel::Result<()> {
+        laravel::db::table("listings")
+            .filter(laravel::db::col("id").eq(context.subject.id().unwrap_or_default()))
+            .update(laravel::db::Values::new().set("status", "expired"))
+            .await?;
+        Ok(())
+    }
+}
+
 struct TtlLifecycle;
 
 impl Definition for TtlLifecycle {
@@ -64,6 +88,13 @@ impl Definition for TtlLifecycle {
             .to("active")
             .allow_system()
             .handled_by(SetExpiry);
+        lifecycle
+            .transition("launch")
+            .from(["draft"])
+            .to("active")
+            .allow_system()
+            .reversible()
+            .handled_by(Clobber);
         lifecycle
             .transition("expire")
             .from(["active"])
@@ -91,5 +122,20 @@ async fn a_handler_saving_the_expiry_column_does_not_adopt_the_row(app: Applicat
     history.reverse();
     let rows: Vec<(TransitionKind, i64)> = history.iter().map(|row| (row.kind, row.version)).collect();
     assert_eq!(rows, [(TransitionKind::Initial, 1), (TransitionKind::Transition, 2)]);
+    Ok(())
+}
+
+#[laravel::test(app = app)]
+async fn a_compensation_that_writes_the_state_column_is_refused(app: Application) -> laravel::Result<()> {
+    let _ = &app;
+    let listing = create!(TtlListing { title: "lamp", .. }).await?;
+    let handle = lifecycle_of(&listing).as_system();
+    handle.apply("launch").await?;
+    let error = handle.rollback(false).await;
+    assert!(
+        matches!(error, Err(LifecycleError::DirectStateWrite { .. })),
+        "{error:?}"
+    );
+    assert_eq!(handle.state().await?, "active", "the rollback was not committed");
     Ok(())
 }
