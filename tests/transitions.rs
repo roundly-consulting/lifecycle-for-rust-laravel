@@ -492,3 +492,26 @@ async fn an_actor_named_by_its_canonical_digits_is_recorded(app: Application) ->
     assert_eq!(history[0].actor, Some(ModelRef::new("User", user.id)));
     Ok(())
 }
+
+fn small_context() -> Application {
+    common::configure()
+        .with_env("LIFECYCLE_HISTORY_MAX_CONTEXT_BYTES", "1024")
+        .create()
+}
+
+#[laravel::test(app = small_context)]
+async fn the_context_size_is_measured_as_php_encodes_it(app: Application) -> laravel::Result<()> {
+    let _ = &app;
+    let (user, listing) = setup().await?;
+    let handle = lifecycle_of(&listing).by(&user);
+    handle.apply("publish").await?;
+    // 800 bytes of UTF-8, but PHP's `json_encode` writes each `ž` as `ž`: 2400 bytes.
+    let mut wide = Payload::new();
+    wide.insert("note".to_owned(), json!("ž".repeat(400)));
+    let error = handle.clone().with(wide).apply("close").await.unwrap_err();
+    assert_eq!(denied_codes(&error), ["invalid_payload"]);
+    let mut fits = Payload::new();
+    fits.insert("note".to_owned(), json!("x".repeat(500)));
+    handle.clone().with(fits).apply("close").await?;
+    Ok(())
+}

@@ -119,7 +119,7 @@ pub(crate) fn evaluation(
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
     let limit = usize::try_from(LifecycleConfig::current().history_max_context_bytes.get()).unwrap_or(usize::MAX);
-    let size = serde_json::to_string(&stored).map_or(0, |json| json.len());
+    let size = serde_json::to_string(&stored).map_or(0, |json| php_json_len(&json));
     let context = TransitionContext {
         subject: target.subject(row),
         lifecycle: target.lifecycle.clone(),
@@ -234,6 +234,19 @@ pub(crate) fn trashed(definition: &CompiledDefinition, current: Option<&str>, tr
             ),
         ],
     )
+}
+
+/// The length PHP's `strlen(json_encode($value))` gives for serde's JSON of the same value:
+/// `json_encode` (default flags) escapes `/` as `\/` and writes every non-ASCII character as
+/// `\uXXXX`, a surrogate pair beyond the BMP. Both escape control characters alike.
+pub(crate) fn php_json_len(json: &str) -> usize {
+    json.chars()
+        .map(|character| match character {
+            '/' => 2,
+            character if character.is_ascii() => 1,
+            character => 6 * character.len_utf16(),
+        })
+        .sum()
 }
 
 /// Every row of the pipeline.
@@ -674,4 +687,16 @@ async fn guards(evaluation: &Evaluation) -> Result<Vec<Denial>, LifecycleError> 
         }
     }
     Ok(denials)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_json_length_is_php_json_encodes() {
+        // json_encode(["note" => "a/ž😀"]) === '{"note":"a\/\u017e\ud83d\ude00"}' (32 bytes).
+        assert_eq!(php_json_len(r#"{"note":"a/ž😀"}"#), 32);
+        assert_eq!(php_json_len(r#"{"n":"x\n"}"#), r#"{"n":"x\n"}"#.len());
+    }
 }
