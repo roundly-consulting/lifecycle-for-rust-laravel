@@ -8,6 +8,7 @@ use laravel::foundation::ApplicationBuilder;
 use laravel::model::{Changes, Hooks, model};
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
+use lifecycle_for_rust_laravel::SoftDeletable;
 use lifecycle_for_rust_laravel::data::FieldErrors;
 use lifecycle_for_rust_laravel::{
     Definition, LifecycleBuilder, LifecycleServiceProvider, LifecycleSubject, Lifecycles, StateEnum,
@@ -134,9 +135,11 @@ pub struct Listing {
     pub deleted_at: Option<Timestamp>,
 }
 
-impl LifecycleSubject for Listing {
+impl SoftDeletable for Listing {
     const DELETED_AT: Option<&'static str> = Some("deleted_at");
+}
 
+impl LifecycleSubject for Listing {
     fn lifecycles(lifecycles: &mut Lifecycles) {
         lifecycles.attach("status", &ListingLifecycle);
     }
@@ -193,6 +196,8 @@ pub struct Ticket {
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
 }
+
+impl SoftDeletable for Ticket {}
 
 impl LifecycleSubject for Ticket {
     fn lifecycles(lifecycles: &mut Lifecycles) {
@@ -368,6 +373,8 @@ pub struct Widget {
     pub updated_at: Option<Timestamp>,
 }
 
+impl SoftDeletable for Widget {}
+
 impl LifecycleSubject for Widget {
     fn lifecycles(lifecycles: &mut Lifecycles) {
         lifecycles.attach("state", &WidgetLifecycle);
@@ -423,6 +430,8 @@ pub struct Bouncer {
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
 }
+
+impl SoftDeletable for Bouncer {}
 
 impl LifecycleSubject for Bouncer {
     fn lifecycles(lifecycles: &mut Lifecycles) {

@@ -53,7 +53,8 @@ Define the lifecycle once, attach it to the model and register the model with th
 
 ```rust
 use lifecycle_for_rust_laravel::{
-    Definition, LifecycleBuilder, LifecycleServiceProvider, LifecycleSubject, Lifecycles, lifecycle_of,
+    Definition, LifecycleBuilder, LifecycleServiceProvider, LifecycleSubject, Lifecycles, SoftDeletable,
+    lifecycle_of,
 };
 
 pub struct ListingLifecycle;
@@ -72,6 +73,8 @@ impl Definition for ListingLifecycle {
         lifecycle.transition("expire").from(["active"]).to("expired").system_only();
     }
 }
+
+impl SoftDeletable for Listing {}                   // or name its `deleted_at` column
 
 impl LifecycleSubject for Listing {
     fn lifecycles(lifecycles: &mut Lifecycles) {

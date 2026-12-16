@@ -12,6 +12,7 @@
 use laravel::model::{create, model};
 use laravel::testing::prelude::*;
 use laravel::time::{Timestamp, ToSpan};
+use lifecycle_for_rust_laravel::SoftDeletable;
 use lifecycle_for_rust_laravel::data::SweepOptions;
 use lifecycle_for_rust_laravel::models::{LifecycleSchedule, LifecycleState, LifecycleTransition};
 use lifecycle_for_rust_laravel::{
@@ -70,6 +71,8 @@ impl Definition for GadgetLifecycle {
             .allow_system();
     }
 }
+
+impl SoftDeletable for Gadget {}
 
 impl LifecycleSubject for Gadget {
     fn lifecycles(lifecycles: &mut Lifecycles) {

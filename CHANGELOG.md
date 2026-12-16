@@ -47,7 +47,13 @@ All notable changes to `lifecycle-for-rust-laravel` are documented in this file.
   so `subject_id`, `actor_id`, `frozen_by_id` and `scheduled_by_id` are bound and stored lower case, as PHP's
   `HasUlids` writes them, and `lifecycle:adopt` walks a table of lower-case keys page by page. References print
   lower case and still read either case (mixed case is refused). Rows an earlier build stored upper case need a
-  one-time `lower(...)` update; the adoption cursor stops with an error instead of skipping them.
+  one-time `lower(...)` update: until then the adoption walk can skip them, or stop with "did not move past".
+- Soft deletes go through the toolkit's shared `SoftDeletable` (owner Q25, re-exported as
+  `lifecycle_for_rust_laravel::SoftDeletable`): `LifecycleSubject` requires it and its own `DELETED_AT` constant is
+  gone. Declare the column once, `impl SoftDeletable for Listing { const DELETED_AT: Option<&'static str> =
+  Some("deleted_at"); }` (or `impl SoftDeletable for Listing {}` without soft deletes), so a model that other
+  crates also read as soft-deleted names it in one place. Behaviour is unchanged: as in PHP, the engine still reads
+  trashed subjects, refuses to transition them and pauses their schedules.
 - An actor whose key the build can't store (a non-canonical `"05"`, a key of another type) is refused
   with `InvalidUsage` instead of being recorded without its key.
 

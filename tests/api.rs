@@ -17,6 +17,7 @@ use common::{Listing, User};
 use laravel::model::{create, model};
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
+use lifecycle_for_rust_laravel::SoftDeletable;
 use lifecycle_for_rust_laravel::data::{AvailableTransitionsQuery, Payload};
 use lifecycle_for_rust_laravel::enums::{DenialCode, ScheduleOutcome, ScheduleStatus};
 use lifecycle_for_rust_laravel::{
@@ -154,6 +155,8 @@ struct ScopedTicket {
     created_at: Option<Timestamp>,
     updated_at: Option<Timestamp>,
 }
+
+impl SoftDeletable for ScopedTicket {}
 
 impl LifecycleSubject for ScopedTicket {
     fn lifecycles(lifecycles: &mut Lifecycles) {

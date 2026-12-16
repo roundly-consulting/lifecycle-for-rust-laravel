@@ -18,6 +18,7 @@ use common::User;
 use laravel::model::{create, model, update};
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
+use lifecycle_for_rust_laravel::SoftDeletable;
 use lifecycle_for_rust_laravel::context::{
     Guard, RollbackContext, StateHook, StateHookContext, TransitionContext, TransitionHandler,
 };
@@ -203,6 +204,8 @@ struct Gadget {
     created_at: Option<Timestamp>,
     updated_at: Option<Timestamp>,
 }
+
+impl SoftDeletable for Gadget {}
 
 impl LifecycleSubject for Gadget {
     fn lifecycles(lifecycles: &mut Lifecycles) {

@@ -21,6 +21,7 @@
 //! #         lifecycle.states(["draft", "active"]).initial("draft");
 //! #     }
 //! # }
+//! # impl lifecycle_for_rust_laravel::SoftDeletable for Listing {}
 //! # impl LifecycleSubject for Listing {
 //! #     fn lifecycles(lifecycles: &mut Lifecycles) {
 //! #         lifecycles.attach("status", &ListingLifecycle);

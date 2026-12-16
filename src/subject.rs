@@ -11,6 +11,7 @@ use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use laravel::time::civil::{Date, DateTime, Time};
 use package_toolkit_for_rust_laravel::async_trait;
+use package_toolkit_for_rust_laravel::database::SoftDeletable;
 use package_toolkit_for_rust_laravel::reference::ModelRef;
 use serde_json::{Map, Number, Value};
 
@@ -28,6 +29,12 @@ use crate::keys::{self, SubjectKey};
 /// #[model(morph = "listing")]
 /// pub struct Listing { pub id: i64, pub status: Option<String>, /* … */ }
 ///
+/// // The soft-delete column, once (`impl SoftDeletable for Listing {}` without soft deletes): a
+/// // trashed subject is refused, its schedules pause, and a restore resumes them.
+/// impl SoftDeletable for Listing {
+///     const DELETED_AT: Option<&'static str> = Some("deleted_at");
+/// }
+///
 /// impl LifecycleSubject for Listing {
 ///     fn lifecycles(lifecycles: &mut Lifecycles) {
 ///         lifecycles.attach("status", ListingLifecycle);
@@ -37,12 +44,9 @@ use crate::keys::{self, SubjectKey};
 ///
 /// Register it with `LifecycleServiceProvider::new().subject::<Listing>()`. Its key is
 /// [`SubjectKey`]: an integer, or a UUID / ULID with the `uuid-keys` / `ulid-keys` feature.
-pub trait LifecycleSubject: Model<Key = SubjectKey> + Send + Sync + 'static {
+pub trait LifecycleSubject: Model<Key = SubjectKey> + SoftDeletable + Send + Sync + 'static {
     /// Attaches a definition to each lifecycle column, the first one being the default.
     fn lifecycles(lifecycles: &mut Lifecycles);
-
-    /// The soft-delete column, when the model emulates soft deletes.
-    const DELETED_AT: Option<&'static str> = None;
 
     /// The lifecycle `attribute` (the first one when `None`) of this subject.
     fn lifecycle(&self, attribute: Option<&str>) -> LifecycleHandle {
@@ -219,7 +223,7 @@ impl SubjectEntry {
             table: M::META.table,
             key: M::META.key.name(),
             updated_at: M::META.updated_at.as_ref().map(|stamp| stamp.name),
-            deleted_at: M::DELETED_AT,
+            deleted_at: <M as SoftDeletable>::DELETED_AT,
             columns: M::META.columns.iter().map(|field| field.name).collect(),
             lifecycles: compiled,
         })

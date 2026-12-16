@@ -68,6 +68,7 @@ pub use time::Interval;
 // Hosts pass subjects and actors (`ModelRef`) and implement the contracts such as
 // `RestoresSubjectContext` (`async_trait`) without adding the toolkit themselves.
 pub use package_toolkit_for_rust_laravel::async_trait;
+pub use package_toolkit_for_rust_laravel::database::SoftDeletable;
 pub use package_toolkit_for_rust_laravel::reference::{ModelRef, RefKey};
 
 /// The translation namespace.

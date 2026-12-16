@@ -13,6 +13,7 @@ mod common;
 
 use laravel::model::model;
 use laravel::time::Timestamp;
+use lifecycle_for_rust_laravel::SoftDeletable;
 use lifecycle_for_rust_laravel::{
     Definition, LifecycleBuilder, LifecycleServiceProvider, LifecycleSubject, Lifecycles,
 };
@@ -34,6 +35,8 @@ struct BrokenTicket {
     created_at: Option<Timestamp>,
     updated_at: Option<Timestamp>,
 }
+
+impl SoftDeletable for BrokenTicket {}
 
 impl LifecycleSubject for BrokenTicket {
     fn lifecycles(lifecycles: &mut Lifecycles) {

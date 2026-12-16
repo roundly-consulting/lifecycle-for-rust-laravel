@@ -17,7 +17,7 @@ use laravel::model::{create, model};
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use lifecycle_for_rust_laravel::{
-    Definition, LifecycleBuilder, LifecycleServiceProvider, LifecycleSubject, Lifecycles, lifecycle_of,
+    Definition, LifecycleBuilder, LifecycleServiceProvider, LifecycleSubject, Lifecycles, SoftDeletable, lifecycle_of,
 };
 
 #[model(table = "listings", morph = "readme_listing")]
@@ -51,6 +51,8 @@ impl Definition for ListingLifecycle {
         lifecycle.transition("expire").from(["active"]).to("expired").system_only();
     }
 }
+
+impl SoftDeletable for Listing {} // or name its `deleted_at` column
 
 impl LifecycleSubject for Listing {
     fn lifecycles(lifecycles: &mut Lifecycles) {

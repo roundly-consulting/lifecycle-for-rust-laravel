@@ -13,6 +13,7 @@ mod common;
 use laravel::model::{create, model, update};
 use laravel::testing::prelude::*;
 use laravel::time::{Timestamp, ToSpan};
+use lifecycle_for_rust_laravel::SoftDeletable;
 use lifecycle_for_rust_laravel::context::{RollbackContext, TransitionContext, TransitionHandler};
 use lifecycle_for_rust_laravel::enums::TransitionKind;
 use lifecycle_for_rust_laravel::{
@@ -102,6 +103,8 @@ impl Definition for TtlLifecycle {
             .system_only();
     }
 }
+
+impl SoftDeletable for TtlListing {}
 
 impl LifecycleSubject for TtlListing {
     fn lifecycles(lifecycles: &mut Lifecycles) {
