@@ -1,7 +1,7 @@
 <!-- roundly-hero:start -->
 <p align="center">
   <a href="https://roundly-consulting.com/open-source/docs/lifecycle-for-rust-laravel?utm_source=github&utm_medium=readme&utm_campaign=open-source&utm_content=lifecycle-for-rust-laravel">
-    <img src="art/hero.png" alt="Lifecycle for Rust Laravel — Roundly open source" width="100%">
+    <img src="https://raw.githubusercontent.com/roundly-consulting/lifecycle-for-rust-laravel/main/art/hero.png" alt="Lifecycle for Rust Laravel — Roundly open source" width="100%">
   </a>
 </p>
 <!-- roundly-hero:end -->
