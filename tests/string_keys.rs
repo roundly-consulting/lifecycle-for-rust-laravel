@@ -131,7 +131,7 @@ async fn gadget(title: &str) -> laravel::Result<Gadget> {
 #[cfg(feature = "ulid-keys")]
 async fn gadget(title: &str) -> laravel::Result<Gadget> {
     create!(Gadget {
-        id: laravel::str::ulid(),
+        id: SubjectKey::from(laravel::str::ulid()),
         title: title,
         ..
     })
@@ -155,7 +155,7 @@ async fn person(name: &str) -> laravel::Result<Person> {
 #[cfg(feature = "ulid-actor-keys")]
 async fn person(name: &str) -> laravel::Result<Person> {
     create!(Person {
-        id: laravel::str::ulid(),
+        id: ActorKey::from(laravel::str::ulid()),
         name: name
     })
     .await
@@ -273,6 +273,42 @@ async fn a_lower_case_ulid_names_the_same_model(app: Application) -> laravel::Re
     Ok(())
 }
 
+// PHP's `HasUlids` writes ULIDs lower case: every key column of the package's tables holds that
+// spelling, so both twins' rows match on PostgreSQL and SQLite.
+#[cfg(any(feature = "ulid-keys", feature = "ulid-actor-keys"))]
+#[laravel::test(app = keyed)]
+async fn ulid_keys_are_stored_lower_case(app: Application) -> laravel::Result<()> {
+    let _ = &app;
+    let gadget = gadget("desk").await?;
+    let ada = person("ada").await?;
+    lifecycle_of(&gadget).by(&ada).apply("publish").await?;
+    let stored = |table: &'static str, column: &'static str| async move {
+        laravel::db::table(table).select([column]).pluck::<String>(column).await
+    };
+    if subject_key_type() == "ulid" {
+        let key = gadget.id.to_string();
+        assert_eq!(key, key.to_ascii_lowercase(), "the model's key prints lower case");
+        assert_eq!(stored("gadgets", "id").await?, vec![key.clone()]);
+        assert_eq!(stored("lifecycle_states", "subject_id").await?, vec![key.clone()]);
+        assert!(
+            stored("lifecycle_transitions", "subject_id")
+                .await?
+                .iter()
+                .all(|id| *id == key)
+        );
+    }
+    if actor_key_type() == "ulid" {
+        let key = ada.id.to_string();
+        assert_eq!(key, key.to_ascii_lowercase(), "the actor's key prints lower case");
+        let actors = laravel::db::table("lifecycle_transitions")
+            .filter(laravel::db::col("actor_id").is_not_null())
+            .pluck::<String>("actor_id")
+            .await?;
+        assert_eq!(actors, vec![key]);
+    }
+    Ok(())
+}
+
 #[laravel::test]
 async fn a_key_type_other_than_the_build_stores_stops_the_boot() {
     let other = |built: &str| if built == "uuid" { "ulid" } else { "uuid" };
@@ -290,13 +326,13 @@ async fn a_key_type_other_than_the_build_stores_stops_the_boot() {
     }
 }
 
-// Laravel Rust binds a ULID upper case and PHP's `HasUlids` stores it lower case, so a cursor over
-// lower-case keys never moves: adoption stops with an error instead of repeating a page forever.
+// ULID keys bind lower case, as PHP's `HasUlids` stores them, so the keyset cursor walks a table
+// of lower-case keys page by page (with upper-case binds it never moved past the first page).
 #[cfg(feature = "ulid-keys")]
 #[laravel::test(app = keyed)]
-async fn adopting_lower_case_ulids_stops_instead_of_looping(app: Application) -> laravel::Result<()> {
+async fn adopting_lower_case_ulids_walks_every_row(app: Application) -> laravel::Result<()> {
     let _ = &app;
-    let rows: Vec<_> = (0..3)
+    let rows: Vec<_> = (0..5)
         .map(|_| laravel::db::values! { id: laravel::str::ulid().to_string().to_ascii_lowercase(), title: "lamp" })
         .collect();
     laravel::db::table("gadgets").insert(rows).await?;
@@ -310,15 +346,8 @@ async fn adopting_lower_case_ulids_stops_instead_of_looping(app: Application) ->
     let Ok(walked) = walked else {
         panic!("it repeated a page forever");
     };
-    // SQLite compares bytes: every lower-case key sorts after the upper-case cursor, so the walk
-    // must stop with an error. PostgreSQL's default collation orders letters case-insensitively,
-    // so there it may finish.
-    if std::env::var("DB_CONNECTION").map_or(true, |connection| connection == "sqlite") {
-        let Err(error) = walked else {
-            panic!("the walk must stop with an error, got {walked:?}");
-        };
-        assert!(error.to_string().contains("did not move past"), "{error}");
-    }
+    assert_eq!(walked?.adopted, 5);
+    app.assert_database_count("lifecycle_states", 5).await;
     Ok(())
 }
 

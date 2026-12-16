@@ -43,6 +43,11 @@ All notable changes to `lifecycle-for-rust-laravel` are documented in this file.
   PostgreSQL as before, and on MySQL a `DATE` and a `DECIMAL` snapshot as PHP stores them (`2026-12-24`, `12.50`)
   and a `TIME` column is read instead of refused. A MySQL `BLOB` holding UTF-8 text is snapshotted as that text
   (only other bytes are refused), as PHP's PDO hands it back.
+- ULID keys (`ulid-keys`, `ulid-actor-keys`, owner Q28): `SubjectKey` and `ActorKey` are the toolkit's `LowerUlid`,
+  so `subject_id`, `actor_id`, `frozen_by_id` and `scheduled_by_id` are bound and stored lower case, as PHP's
+  `HasUlids` writes them, and `lifecycle:adopt` walks a table of lower-case keys page by page. References print
+  lower case and still read either case (mixed case is refused). Rows an earlier build stored upper case need a
+  one-time `lower(...)` update; the adoption cursor stops with an error instead of skipping them.
 - An actor whose key the build can't store (a non-canonical `"05"`, a key of another type) is refused
   with `InvalidUsage` instead of being recorded without its key.
 

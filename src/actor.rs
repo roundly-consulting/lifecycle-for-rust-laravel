@@ -143,7 +143,10 @@ mod tests {
 
     #[test]
     fn a_system_call_has_no_actor_and_an_explicit_one_wins() {
-        let ada = ModelRef::new("user", crate::keys::actor_ref(&crate::ActorKey::default()));
+        let ada = ModelRef::new(
+            "user",
+            crate::keys::actor_ref(&crate::keys::zero::<crate::ActorKey>(crate::keys::actor_key_type())),
+        );
         assert_eq!(resolve(Some(ada.clone()), true).ok(), Some(None));
         assert_eq!(resolve(Some(ada.clone()), false).ok(), Some(Some(ada)));
         // Outside an application and outside a request: nobody.

@@ -19,9 +19,10 @@ compile_error!("enable one of the `ulid-actor-keys` and `uuid-actor-keys` featur
 /// `ulid-keys` / `uuid-keys` feature (`LIFECYCLE_KEY_TYPE`).
 #[cfg(not(any(feature = "ulid-keys", feature = "uuid-keys")))]
 pub type SubjectKey = i64;
-/// A subject's key (the `ulid-keys` feature).
+/// A subject's key (the `ulid-keys` feature): bound, stored and printed lower case, as PHP's
+/// `HasUlids` writes it.
 #[cfg(feature = "ulid-keys")]
-pub type SubjectKey = laravel::str::Ulid;
+pub type SubjectKey = package_toolkit_for_rust_laravel::ulid::LowerUlid;
 /// A subject's key (the `uuid-keys` feature).
 #[cfg(feature = "uuid-keys")]
 pub type SubjectKey = laravel::str::Uuid;
@@ -30,9 +31,10 @@ pub type SubjectKey = laravel::str::Uuid;
 /// with the `ulid-actor-keys` / `uuid-actor-keys` feature (`LIFECYCLE_ACTOR_KEY_TYPE`).
 #[cfg(not(any(feature = "ulid-actor-keys", feature = "uuid-actor-keys")))]
 pub type ActorKey = i64;
-/// An actor's key (the `ulid-actor-keys` feature).
+/// An actor's key (the `ulid-actor-keys` feature): bound, stored and printed lower case, as PHP's
+/// `HasUlids` writes it.
 #[cfg(feature = "ulid-actor-keys")]
-pub type ActorKey = laravel::str::Ulid;
+pub type ActorKey = package_toolkit_for_rust_laravel::ulid::LowerUlid;
 /// An actor's key (the `uuid-actor-keys` feature).
 #[cfg(feature = "uuid-actor-keys")]
 pub type ActorKey = laravel::str::Uuid;
@@ -84,8 +86,8 @@ pub(crate) const fn key_length(key_type: &str) -> usize {
 
 /// `key` as a key of type `K` (`key_type` names it), only in a canonical spelling, so one model
 /// never answers to many: an integer as `5` or `"5"` (never `"05"`, `"+5"` or `" 5"`), a UUID in
-/// its lowercase hyphenated form, a ULID all upper case (as it is stored) or all lower case (as
-/// PHP's `HasUlids` writes it), never mixed.
+/// its lowercase hyphenated form, a ULID all lower case (as it is stored, PHP's `HasUlids`
+/// spelling) or all upper case, never mixed.
 fn parse<K: std::str::FromStr + ToString>(key: &RefKey, key_type: &str) -> Option<K> {
     let text = match key {
         _ if key_type == "bigint" => key.as_int()?.to_string(),
@@ -119,7 +121,7 @@ pub(crate) fn fake_subject(fake: &mut laravel::model::Faker) -> SubjectKey {
     #[cfg(feature = "ulid-keys")]
     {
         let _ = fake;
-        laravel::str::ulid()
+        SubjectKey::generate()
     }
 }
 
@@ -131,6 +133,21 @@ pub(crate) fn subject(key: &RefKey) -> Option<SubjectKey> {
 /// `key` as this build's actor key, canonical spelling only.
 pub(crate) fn actor(key: &RefKey) -> Option<ActorKey> {
     parse(key, actor_key_type())
+}
+
+/// The all-zero key of `key_type` (`0`, the nil UUID, the all-zero ULID): a test value, since a
+/// `LowerUlid` has no `Default`.
+#[cfg(test)]
+pub(crate) fn zero<K: std::str::FromStr>(key_type: &str) -> K {
+    let text = match key_type {
+        "ulid" => "0".repeat(26),
+        "uuid" => "00000000-0000-0000-0000-000000000000".to_owned(),
+        _ => "0".to_owned(),
+    };
+    match text.parse() {
+        Ok(key) => key,
+        Err(_) => unreachable!("the zero key of [{key_type}] parses"),
+    }
 }
 
 /// A stored key as the reference key a model carries: an integer key as an integer, a string key
@@ -215,18 +232,24 @@ mod tests {
 
     #[test]
     fn ulid_keys_are_canonical() {
+        use package_toolkit_for_rust_laravel::ulid::LowerUlid;
+
         let spelled = "01HZY3M5Q8V2N4K6R9T0W1X2Y3";
-        let parsed = parse::<laravel::str::Ulid>(&RefKey::String(spelled.into()), "ulid");
-        assert_eq!(parsed.map(|id| id.to_string()).as_deref(), Some(spelled));
+        let parsed = parse::<LowerUlid>(&RefKey::String(spelled.into()), "ulid");
         assert_eq!(
-            parse::<laravel::str::Ulid>(&RefKey::String(spelled.to_lowercase()), "ulid"),
+            parsed.map(|id| id.to_string()),
+            Some(spelled.to_lowercase()),
+            "printed lower case"
+        );
+        assert_eq!(
+            parse::<LowerUlid>(&RefKey::String(spelled.to_lowercase()), "ulid"),
             parsed
         );
         assert_eq!(
-            parse::<laravel::str::Ulid>(&RefKey::String("01HZY3M5Q8V2N4K6R9T0W1x2y3".into()), "ulid"),
+            parse::<LowerUlid>(&RefKey::String("01HZY3M5Q8V2N4K6R9T0W1x2y3".into()), "ulid"),
             None
         );
-        assert_eq!(parse::<laravel::str::Ulid>(&RefKey::Int(5), "ulid"), None);
+        assert_eq!(parse::<LowerUlid>(&RefKey::Int(5), "ulid"), None);
         assert_eq!((described("ulid"), key_length("ulid")), ("ULID", 26));
     }
 
@@ -239,6 +262,6 @@ mod tests {
     }
 
     fn first_subject() -> SubjectKey {
-        SubjectKey::default()
+        zero(subject_key_type())
     }
 }
