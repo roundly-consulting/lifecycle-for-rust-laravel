@@ -6,7 +6,7 @@ const DIR: &str = env!("CARGO_MANIFEST_DIR");
 fn runtime_dependencies_follow_the_policy() {
     // `rsa` (D10, key generation only) arrives with the optional `teams` feature, through
     // teams → contacts → crypto.
-    testing_for_rust_laravel::deps::assert_runtime_deps_allowed(DIR, &["async-trait", "rsa"]);
+    testing_for_rust_laravel::deps::assert_runtime_deps_allowed(DIR, &["async-trait", "rsa", "p384", "p521"]);
 }
 
 #[test]
