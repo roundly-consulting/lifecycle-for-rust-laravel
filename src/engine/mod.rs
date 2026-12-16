@@ -128,9 +128,11 @@ where
     F: AsyncFnOnce() -> Result<T, LifecycleError> + Clone,
 {
     let attempts = u32::try_from(LifecycleConfig::current().transaction_attempts.get()).unwrap_or(1);
-    db::transaction_with_attempts(attempts, async move |_tx| work().await.map_err(laravel::Error::from))
-        .await
-        .map_err(LifecycleError::lift)
+    Box::pin(db::transaction_with_attempts(attempts, async move |_tx| {
+        work().await.map_err(laravel::Error::from)
+    }))
+    .await
+    .map_err(LifecycleError::lift)
 }
 
 /// The tenant context hook of the running application: the bound one, else the teams bridge

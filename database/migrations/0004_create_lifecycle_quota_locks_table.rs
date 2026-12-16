@@ -1,9 +1,9 @@
 //! One mutex row per (model, lifecycle, quota, scope values): entering a quota'd state locks it,
 //! so concurrent entries into one partition are serialised.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("lifecycle_quota_locks", |table| {
             table.id();

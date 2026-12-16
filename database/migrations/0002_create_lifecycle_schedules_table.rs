@@ -2,9 +2,9 @@
 //! (`@expiry` or the transition name); a finished one releases it (NULL), so the nullable unique
 //! index works as a portable partial unique index.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("lifecycle_schedules", |table| {
             table.id();

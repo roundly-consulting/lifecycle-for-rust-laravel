@@ -21,6 +21,7 @@ use laravel::testing::prelude::*;
 use laravel::time::{Timestamp, ToSpan};
 use lifecycle_for_rust_laravel::data::AdoptAllRequest;
 use lifecycle_for_rust_laravel::{Definition, LifecycleBuilder, LifecycleSubject, Lifecycles, lifecycle, lifecycle_of};
+use package_toolkit_for_rust_laravel::database::SoftDeletable;
 use package_toolkit_for_rust_laravel::reference::ModelRef;
 use teams_for_rust_laravel::data::CreateTeam;
 use teams_for_rust_laravel::{ScopedToTeam, Team, TeamId, TeamsServiceProvider, context, teams};
@@ -90,6 +91,8 @@ impl LifecycleSubject for Board {
         lifecycles.attach("status", &BoardLifecycle);
     }
 }
+
+impl SoftDeletable for Board {}
 
 impl ScopedToTeam for Board {
     type TeamKey = Option<TeamId>;

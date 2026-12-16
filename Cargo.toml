@@ -36,7 +36,7 @@ ulid-actor-keys = []
 features = ["sqlite"]
 
 [dependencies]
-laravel-rust = { version = "0.2", default-features = false, features = ["database"] }
+laravel-rust = { version = "0.3", default-features = false, features = ["database"] }
 package-toolkit-for-rust-laravel = { version = "0.1", path = "../package-toolkit-for-rust-laravel", features = ["database"] }
 enums-for-rust-laravel = { version = "0.1", path = "../enums-for-rust-laravel" }
 teams-for-rust-laravel = { version = "0.1", path = "../teams-for-rust-laravel", optional = true }
@@ -47,7 +47,7 @@ regex = "1"
 tokio = { version = "1", default-features = false, features = ["fs", "rt"] }
 
 [dev-dependencies]
-laravel-rust = { version = "0.2", default-features = false, features = ["database-sqlite"] }
+laravel-rust = { version = "0.3", default-features = false, features = ["database-sqlite"] }
 testing-for-rust-laravel = { version = "0.1", path = "../testing-for-rust-laravel", features = ["schema"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 

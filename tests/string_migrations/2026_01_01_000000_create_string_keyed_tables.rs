@@ -1,4 +1,4 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 use laravel::db::schema::Blueprint;
 
 /// A key column typed for `kind` (the PHP twin's `bigint` / `uuid` / `ulid`).
@@ -18,7 +18,7 @@ fn key(table: &mut Blueprint, kind: &str) {
     }
 }
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     let subjects = lifecycle_for_rust_laravel::subject_key_type();
     let actors = lifecycle_for_rust_laravel::actor_key_type();
     tx.schema()

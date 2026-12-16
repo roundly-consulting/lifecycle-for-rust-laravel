@@ -391,7 +391,9 @@ pub async fn widget(owner: i64) -> laravel::Result<Widget> {
             .ok(),
         opens: Some(laravel::time::civil::time(9, 30, 0, 0)),
         deadline: None,
-        blob: Some(vec![0xde, 0xad]),
+        // Not UTF-8: MySQL reports a BLOB like a TEXT column, so only bytes that aren't text are
+        // unreadable on every driver.
+        blob: Some(vec![0xde, 0xad, 0xbe, 0xef]),
         published_at: None,
     })
     .await

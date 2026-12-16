@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
-use laravel::db::{self, AnyRow, Expr, FromRow, IntoExpr, Values, col};
+use laravel::db::{self, Driver, Expr, FromRow, IntoExpr, Row, Values, col};
 use laravel::model::{Changes, Model};
 use laravel::numeric::Decimal;
 use laravel::str::Uuid;
@@ -389,16 +389,22 @@ impl Kind {
 }
 
 impl Cell {
-    fn read(row: &AnyRow, index: usize) -> (Self, Kind) {
-        if let Some(type_name) = postgres_type(row, index) {
-            return Self::read_postgres(row, index, &type_name);
+    fn read(row: &Row, index: usize, column: &str) -> (Self, Kind) {
+        match column_type(column) {
+            Some((Driver::Postgres, type_name)) => return Self::read_postgres(row, index, &type_name),
+            Some((_, type_name)) => {
+                if let Some(read) = Self::read_mysql(row, index, &type_name) {
+                    return read;
+                }
+            }
+            None => {}
         }
         let cell = Self::read_any(row, index);
         let kind = Kind::of(&cell);
         (cell, kind)
     }
 
-    fn read_any(row: &AnyRow, index: usize) -> Self {
+    fn read_any(row: &Row, index: usize) -> Self {
         macro_rules! attempt {
             ($($ty:ty => $make:expr),* $(,)?) => {$(
                 if let Ok(value) = row.try_get::<Option<$ty>>(index) {
@@ -414,36 +420,50 @@ impl Cell {
             Timestamp => Self::Instant,
             DateTime => Self::Civil,
             Date => Self::Date,
+            Time => |time: Time| Self::Text(time.to_string()),
             Value => Self::Json,
             Decimal => Self::Decimal,
         );
         Self::Unsupported("unknown".to_owned())
     }
 
-    /// PostgreSQL names the column's type even for NULL, so the kind never depends on the value.
-    fn read_postgres(row: &AnyRow, index: usize, type_name: &str) -> (Self, Kind) {
-        fn get<T: laravel::db::Decode>(row: &AnyRow, index: usize, make: impl FnOnce(T) -> Cell) -> Option<Cell> {
-            row.try_get::<Option<T>>(index)
-                .ok()
-                .map(|value| value.map_or(Cell::Null, make))
-        }
+    /// MySQL: a `DATE` reads as a date and a `DECIMAL` as a decimal, as PHP's PDO hands back their
+    /// stored text (both would also read as a timestamp / a float). `None` for the other types.
+    fn read_mysql(row: &Row, index: usize, type_name: &str) -> Option<(Self, Kind)> {
         let (cell, kind) = match type_name {
-            "BOOL" => (get(row, index, Self::Bool), Kind::Text),
-            "INT2" | "INT4" | "INT8" => (get(row, index, Self::Int), Kind::Text),
-            "FLOAT4" | "FLOAT8" => (get(row, index, Self::Float), Kind::Text),
-            "NUMERIC" => (get(row, index, Self::Decimal), Kind::Decimal),
-            "TIMESTAMPTZ" => (get(row, index, Self::Instant), Kind::Instant),
-            "TIMESTAMP" => (get(row, index, Self::Civil), Kind::Instant),
-            "DATE" => (get(row, index, Self::Date), Kind::Date),
+            "DECIMAL" => (Self::get(row, index, Self::Decimal), Kind::Decimal),
+            "DATE" => (Self::get(row, index, Self::Date), Kind::Date),
+            _ => return None,
+        };
+        cell.map(|cell| (cell, kind))
+    }
+
+    /// A column as `T`, `None` when it doesn't decode as one.
+    fn get<T: laravel::db::Decode>(row: &Row, index: usize, make: impl FnOnce(T) -> Self) -> Option<Self> {
+        row.try_get::<Option<T>>(index)
+            .ok()
+            .map(|value| value.map_or(Self::Null, make))
+    }
+
+    /// PostgreSQL names the column's type even for NULL, so the kind never depends on the value.
+    fn read_postgres(row: &Row, index: usize, type_name: &str) -> (Self, Kind) {
+        let (cell, kind) = match type_name {
+            "BOOL" => (Self::get(row, index, Self::Bool), Kind::Text),
+            "INT2" | "INT4" | "INT8" => (Self::get(row, index, Self::Int), Kind::Text),
+            "FLOAT4" | "FLOAT8" => (Self::get(row, index, Self::Float), Kind::Text),
+            "NUMERIC" => (Self::get(row, index, Self::Decimal), Kind::Decimal),
+            "TIMESTAMPTZ" => (Self::get(row, index, Self::Instant), Kind::Instant),
+            "TIMESTAMP" => (Self::get(row, index, Self::Civil), Kind::Instant),
+            "DATE" => (Self::get(row, index, Self::Date), Kind::Date),
             "TIME" => (
-                get(row, index, |time: laravel::time::civil::Time| {
+                Self::get(row, index, |time: laravel::time::civil::Time| {
                     Self::Text(time.to_string())
                 }),
                 Kind::Time,
             ),
-            "UUID" => (get(row, index, Self::Text), Kind::Uuid),
-            "JSON" | "JSONB" => (get(row, index, Self::Json), Kind::Json),
-            _ => (get(row, index, Self::Text), Kind::Text),
+            "UUID" => (Self::get(row, index, Self::Text), Kind::Uuid),
+            "JSON" | "JSONB" => (Self::get(row, index, Self::Json), Kind::Json),
+            _ => (Self::get(row, index, Self::Text), Kind::Text),
         };
         (
             cell.unwrap_or_else(|| Self::Unsupported(type_name.to_lowercase())),
@@ -537,23 +557,58 @@ impl Cell {
     }
 }
 
-/// The PostgreSQL type name of a column, `None` on the other drivers.
-#[cfg(feature = "postgres")]
-fn postgres_type(row: &AnyRow, index: usize) -> Option<String> {
-    use laravel::db::sqlx::{Row as _, TypeInfo as _, ValueRef as _};
-    match row {
-        AnyRow::Postgres(native) => native
-            .try_get_raw(index)
-            .ok()
-            .map(|value| value.type_info().name().to_owned()),
-        _ => None,
-    }
+/// The declared type of each column of the table a [`read`] reads, from the database catalog:
+/// a `Row` names no column type, and [`RawRow::from_row`] can't ask the database.
+#[derive(Debug, Clone)]
+struct ColumnTypes {
+    driver: Driver,
+    types: HashMap<String, String>,
 }
 
-/// The PostgreSQL type name of a column, `None` on the other drivers.
-#[cfg(not(feature = "postgres"))]
-const fn postgres_type(_row: &AnyRow, _index: usize) -> Option<String> {
-    None
+tokio::task_local! {
+    static COLUMN_TYPES: ColumnTypes;
+}
+
+/// The driver and the upper-case declared type of a column being read (`INT8`, `TIMESTAMPTZ`,
+/// a domain's base type on PostgreSQL; `DECIMAL`, `DATE` on MySQL), `None` on SQLite.
+fn column_type(column: &str) -> Option<(Driver, String)> {
+    COLUMN_TYPES
+        .try_with(|types| types.types.get(column).map(|kind| (types.driver, kind.clone())))
+        .ok()
+        .flatten()
+}
+
+/// Every declared column type of `table`: PostgreSQL decodes by type (an integral `numeric`
+/// reads as an integer, a NULL has no value to try), and MySQL's binary protocol sends a `DATE`
+/// like a `DATETIME` and a `DECIMAL` like text. `None` on SQLite, whose values carry their type.
+async fn column_types(table: &str) -> Result<Option<ColumnTypes>, LifecycleError> {
+    let driver = db::default_connection()?.driver();
+    let rows: Vec<(String, String)> = match driver {
+        Driver::Postgres => {
+            db::query!(
+                "select a.attname::text, upper(coalesce(base.typname, kind.typname)::text) \
+                 from pg_attribute a \
+                 join pg_type kind on kind.oid = a.atttypid \
+                 left join pg_type base on base.oid = kind.typbasetype and kind.typtype = 'd' \
+                 where a.attrelid = to_regclass({table}::text) and a.attnum > 0 and not a.attisdropped"
+            )
+            .select_as()
+            .await?
+        }
+        Driver::MySql | Driver::MariaDb => {
+            db::query!(
+                "select column_name, upper(data_type) from information_schema.columns \
+                 where table_schema = database() and table_name = {table}"
+            )
+            .select_as()
+            .await?
+        }
+        Driver::Sqlite => return Ok(None),
+    };
+    Ok(Some(ColumnTypes {
+        driver,
+        types: rows.into_iter().collect(),
+    }))
 }
 
 /// A host row: every column, in the order the database returned them, with its kind.
@@ -563,14 +618,14 @@ pub struct RawRow {
 }
 
 impl FromRow for RawRow {
-    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+    fn from_row(row: &Row) -> laravel::Result<Self> {
         let names: Vec<String> = row.column_names().into_iter().map(ToOwned::to_owned).collect();
         Ok(Self {
             columns: names
                 .into_iter()
                 .enumerate()
                 .map(|(index, name)| {
-                    let (cell, kind) = Cell::read(row, index);
+                    let (cell, kind) = Cell::read(row, index, &name);
                     (name, cell, kind)
                 })
                 .collect(),
@@ -650,6 +705,9 @@ impl RawRow {
 pub(crate) async fn read(entry: &SubjectEntry, id: SubjectKey, lock: bool) -> Result<Option<RawRow>, LifecycleError> {
     let query = db::table(entry.table).filter(col(entry.key).eq(id));
     let query = if lock { query.lock_for_update() } else { query };
+    if let Some(types) = column_types(entry.table).await? {
+        return Ok(COLUMN_TYPES.scope(types, query.first::<RawRow>()).await?);
+    }
     Ok(query.first::<RawRow>().await?)
 }
 

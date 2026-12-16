@@ -1,9 +1,9 @@
 //! The append-only history: one row per state change, rollback step, adoption and
 //! initialization.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("lifecycle_transitions", |table| {
             table.id();

@@ -1,9 +1,9 @@
 //! One row per (subject, lifecycle): a mirror of the host attribute used to detect drift, plus
 //! what the engine needs under the lock (entry time, version, occurrence counters, freeze).
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("lifecycle_states", |table| {
             table.id();

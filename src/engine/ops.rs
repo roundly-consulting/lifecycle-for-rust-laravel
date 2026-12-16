@@ -426,17 +426,32 @@ pub(crate) async fn prune(options: &PruneOptions) -> Result<PruneResult, Lifecyc
         });
     }
     let history_deleted = match history {
-        Some(query) => query.delete().await?,
+        Some(query) => delete_counted(query).await?,
         None => 0,
     };
     let schedules_deleted = match schedules {
-        Some(query) => query.delete().await?,
+        Some(query) => delete_counted(query).await?,
         None => 0,
     };
     Ok(PruneResult {
         history_deleted,
         schedules_deleted,
     })
+}
+
+/// Deletes the rows `query` finds and returns how many. SQLite reports the rows a foreign key
+/// nulls (`reverts_id`, `schedule_id`) as changed too, so there the rows are counted first, in
+/// the delete's own transaction (PHP's PDO reports only the deleted rows).
+async fn delete_counted(query: db::Builder) -> Result<u64, LifecycleError> {
+    if db::default_connection()?.driver() != db::Driver::Sqlite {
+        return Ok(query.delete().await?);
+    }
+    transaction(async || {
+        let count = query.clone().count().await?;
+        query.clone().delete().await?;
+        Ok(count)
+    })
+    .await
 }
 
 /// Adopts the state the column holds: `true` when the record changed.

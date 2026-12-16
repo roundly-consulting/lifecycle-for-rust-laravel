@@ -308,6 +308,37 @@ async fn pruning_deletes_old_rows(app: Application) -> laravel::Result<()> {
     Ok(())
 }
 
+/// SQLite counts the rows a foreign key nulls as changed too (laravel-rust 0.3): a pruned
+/// schedule still named by a kept history row is one deleted schedule, as PHP reports.
+#[laravel::test(app = common::create)]
+async fn pruning_counts_only_the_deleted_rows(app: Application) -> laravel::Result<()> {
+    app.travel_to(common::contract_now());
+    let ticket = open_ticket().await?;
+    let handle = ticket.lifecycle(Some("stage"));
+    handle.schedule("close", days(2).add_to(common::contract_now())).await?;
+    app.travel(3 * 24.hours());
+    let options = SweepOptions {
+        skip_warnings: true,
+        ..SweepOptions::default()
+    };
+    assert_eq!(lifecycle().await?.run_due_schedules(options).await?.executed, 1);
+    app.travel(40 * 24.hours());
+    let options = PruneOptions {
+        history_older_than_days: None,
+        schedules_older_than_days: Some(30),
+        dry_run: false,
+    };
+    let deleted = lifecycle().await?.prune(options).await?;
+    assert_eq!((deleted.history_deleted, deleted.schedules_deleted), (0, 1));
+    app.assert_database_count("lifecycle_schedules", 0).await;
+    app.assert_database_has(
+        "lifecycle_transitions",
+        json!({ "transition": "close", "schedule_id": null }),
+    )
+    .await;
+    Ok(())
+}
+
 #[laravel::test(app = common::create)]
 async fn finished_schedule_outcomes_are_recorded(app: Application) -> laravel::Result<()> {
     app.travel_to(common::contract_now());

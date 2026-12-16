@@ -37,11 +37,19 @@ All notable changes to `lifecycle-for-rust-laravel` are documented in this file.
 
 ### Changed
 
+- Builds on Laravel Rust 0.3 (`laravel-rust = "0.3"`); migrations take 0.3's `Transaction`. With teams on 0.3, a
+  team-scoped subject (`ScopedToTeam`) also implements the toolkit's `SoftDeletable`.
+- Host columns are read by their declared type from the database catalog (0.3's rows name no column type): on
+  PostgreSQL as before, and on MySQL a `DATE` and a `DECIMAL` snapshot as PHP stores them (`2026-12-24`, `12.50`)
+  and a `TIME` column is read instead of refused. A MySQL `BLOB` holding UTF-8 text is snapshotted as that text
+  (only other bytes are refused), as PHP's PDO hands it back.
 - An actor whose key the build can't store (a non-canonical `"05"`, a key of another type) is refused
   with `InvalidUsage` instead of being recorded without its key.
 
 ### Fixed
 
+- `lifecycle:prune` / `prune` on SQLite reports only the rows it deleted (0.3's SQLite count included the
+  history rows whose `schedule_id` / `reverts_id` the delete nulled).
 - A quota on a UUID or ULID subject counts its partition instead of failing with a 500 (the count decoded keys as integers).
 - A handler, hook or compensation that saves the subject (e.g. its expiry column) during a transition no longer writes an extra `adopted` history row or fires `LifecycleAdopted`.
 - A rollback whose compensating handler writes the lifecycle column directly is refused with `DirectStateWrite`, as a transition handler already is.

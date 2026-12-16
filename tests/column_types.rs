@@ -15,6 +15,7 @@ use common::{Widget, widget};
 use laravel::db::{self, Values, col};
 use laravel::testing::prelude::*;
 use lifecycle_for_rust_laravel::{DenialCode, LifecycleError, lifecycle_of};
+use serde_json::json;
 
 #[laravel::test(app = common::widgets)]
 async fn rollback_restores_decimal_date_uuid_and_time_snapshots(app: Application) -> laravel::Result<()> {
@@ -30,6 +31,22 @@ async fn rollback_restores_decimal_date_uuid_and_time_snapshots(app: Application
     assert!(
         !snapshot["before"]["token"].is_null(),
         "a uuid column was read as NULL: {snapshot}"
+    );
+    // PHP's spelling of each value: PDO hands back a decimal's stored text, except SQLite's
+    // `numeric` column, which stores a float.
+    let amount = if db::default_connection()?.driver() == db::Driver::Sqlite {
+        json!(12.5)
+    } else {
+        json!("12.50")
+    };
+    assert_eq!(
+        (
+            &snapshot["before"]["amount"],
+            &snapshot["before"]["due_on"],
+            &snapshot["before"]["opens"]
+        ),
+        (&amount, &json!("2026-12-24"), &json!("09:30:00")),
+        "{snapshot}"
     );
     handle.rollback(false).await?;
     let fresh = Widget::find(item.id).await?.unwrap_or_else(|| unreachable!());
