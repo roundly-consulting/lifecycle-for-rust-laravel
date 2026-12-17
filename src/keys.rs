@@ -22,7 +22,7 @@ pub type SubjectKey = i64;
 /// A subject's key (the `ulid-keys` feature): bound, stored and printed lower case, as PHP's
 /// `HasUlids` writes it.
 #[cfg(feature = "ulid-keys")]
-pub type SubjectKey = package_toolkit_for_rust_laravel::ulid::LowerUlid;
+pub type SubjectKey = laravel::str::Ulid;
 /// A subject's key (the `uuid-keys` feature).
 #[cfg(feature = "uuid-keys")]
 pub type SubjectKey = laravel::str::Uuid;
@@ -34,7 +34,7 @@ pub type ActorKey = i64;
 /// An actor's key (the `ulid-actor-keys` feature): bound, stored and printed lower case, as PHP's
 /// `HasUlids` writes it.
 #[cfg(feature = "ulid-actor-keys")]
-pub type ActorKey = package_toolkit_for_rust_laravel::ulid::LowerUlid;
+pub type ActorKey = laravel::str::Ulid;
 /// An actor's key (the `uuid-actor-keys` feature).
 #[cfg(feature = "uuid-actor-keys")]
 pub type ActorKey = laravel::str::Uuid;
@@ -121,7 +121,7 @@ pub(crate) fn fake_subject(fake: &mut laravel::model::Faker) -> SubjectKey {
     #[cfg(feature = "ulid-keys")]
     {
         let _ = fake;
-        SubjectKey::generate()
+        laravel::str::ulid()
     }
 }
 
@@ -136,7 +136,7 @@ pub(crate) fn actor(key: &RefKey) -> Option<ActorKey> {
 }
 
 /// The all-zero key of `key_type` (`0`, the nil UUID, the all-zero ULID): a test value, since a
-/// `LowerUlid` has no `Default`.
+/// `Ulid` has no `Default`.
 #[cfg(test)]
 pub(crate) fn zero<K: std::str::FromStr>(key_type: &str) -> K {
     let text = match key_type {
@@ -232,24 +232,21 @@ mod tests {
 
     #[test]
     fn ulid_keys_are_canonical() {
-        use package_toolkit_for_rust_laravel::ulid::LowerUlid;
+        use laravel::str::Ulid;
 
         let spelled = "01HZY3M5Q8V2N4K6R9T0W1X2Y3";
-        let parsed = parse::<LowerUlid>(&RefKey::String(spelled.into()), "ulid");
+        let parsed = parse::<Ulid>(&RefKey::String(spelled.into()), "ulid");
         assert_eq!(
             parsed.map(|id| id.to_string()),
             Some(spelled.to_lowercase()),
             "printed lower case"
         );
+        assert_eq!(parse::<Ulid>(&RefKey::String(spelled.to_lowercase()), "ulid"), parsed);
         assert_eq!(
-            parse::<LowerUlid>(&RefKey::String(spelled.to_lowercase()), "ulid"),
-            parsed
-        );
-        assert_eq!(
-            parse::<LowerUlid>(&RefKey::String("01HZY3M5Q8V2N4K6R9T0W1x2y3".into()), "ulid"),
+            parse::<Ulid>(&RefKey::String("01HZY3M5Q8V2N4K6R9T0W1x2y3".into()), "ulid"),
             None
         );
-        assert_eq!(parse::<LowerUlid>(&RefKey::Int(5), "ulid"), None);
+        assert_eq!(parse::<Ulid>(&RefKey::Int(5), "ulid"), None);
         assert_eq!((described("ulid"), key_length("ulid")), ("ULID", 26));
     }
 
